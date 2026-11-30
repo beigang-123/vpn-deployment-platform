@@ -4,6 +4,8 @@ import { DeployService } from './deploy.service';
 import { StartDeployDto } from './dto';
 import { Deployment, DeploymentStatus, VpnType } from '../../entities/deployment.entity';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Public } from '../auth/public.decorator';
+import { getLanIPv4 } from '../../common/utils/lan-ip';
 
 @Controller('api/deploy')
 @UseGuards(JwtAuthGuard)
@@ -42,6 +44,12 @@ export class DeployController {
     @Query('search') search?: string,
   ): Promise<Deployment[]> {
     return this.deployService.searchDeployments({ status, vpnType, region, search });
+  }
+
+  @Public()
+  @Get('lan-ip')
+  getLanIp(): { ip: string | null } {
+    return { ip: getLanIPv4() };
   }
 
   @Get(':id')
@@ -93,6 +101,21 @@ export class DeployController {
     return this.deployService.openFirewallPort(id);
   }
 
+  @Post('uninstall/:id')
+  async uninstall(@Param('id') id: string): Promise<{
+    success: boolean;
+    message: string;
+    output?: string;
+    serverInfo?: {
+      serverIp: string;
+      sshPort: number;
+      username: string;
+      vpnType: VpnType;
+    };
+  }> {
+    return this.deployService.uninstall(id);
+  }
+
   @Put(':id')
   async updateDeployment(
     @Param('id') id: string,
@@ -134,12 +157,13 @@ export class DeployController {
     return this.deployService.batchHealthCheck(ids);
   }
 
+  @Public()
   @Get('clash/:id')
   async getClashConfig(@Param('id') id: string, @Res() res: Response): Promise<void> {
     try {
       const clashConfig = await this.deployService.convertToClash(id);
       res.setHeader('Content-Type', 'text/yaml; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="clash-${id}.yaml"`);
+      res.setHeader('Profile-Update-Interval', '24');
       res.send(clashConfig);
     } catch (error) {
       res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({ error: error.message });

@@ -4,7 +4,7 @@
       <el-main>
         <div class="wizard-container">
           <div class="header">
-            <h1>VPN 一键部署</h1>
+            <h1>新建部署</h1>
             <p>在您的服务器上快速部署 V2Ray/Xray 服务</p>
           </div>
 
@@ -36,9 +36,9 @@
 
             <!-- Step 3: Deploying -->
             <div v-show="currentStep === 2" class="step-content">
-              <h2>正在部署</h2>
+              <h2>{{ deployHeading }}</h2>
               <p class="step-description">
-                正在您的服务器上部署 {{ vpnType === 'v2ray' ? 'V2Ray' : 'Xray' }}，请稍候...
+                {{ deployDescription }}
               </p>
               <LogConsole />
             </div>
@@ -62,7 +62,10 @@
           </div>
 
           <div class="wizard-actions">
-            <el-button v-if="currentStep > 0 && currentStep < 3" @click="prevStep">
+            <el-button
+              v-if="currentStep > 0 && currentStep < 3 && deployStatus !== 'deploying'"
+              @click="prevStep"
+            >
               <el-icon><ArrowLeft /></el-icon>
               上一步
             </el-button>
@@ -91,7 +94,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { ArrowLeft, ArrowRight, RefreshRight } from '@element-plus/icons-vue';
@@ -115,6 +118,22 @@ const vpnType = computed({
 });
 
 const deployStatus = computed(() => deployStore.deployStatus);
+const deployHeading = computed(() => {
+  if (deployStatus.value === 'failed') {
+    return '部署失败';
+  }
+  if (deployStatus.value === 'completed') {
+    return '部署完成';
+  }
+  return '正在部署';
+});
+const deployDescription = computed(() => {
+  const name = vpnType.value === 'v2ray' ? 'V2Ray' : 'Xray';
+  if (deployStatus.value === 'failed') {
+    return '安装中断，可查看下方日志后重试。';
+  }
+  return `正在您的服务器上部署 ${name}，请稍候。`;
+});
 
 // Setup socket listeners
 onMounted(async () => {
@@ -213,7 +232,7 @@ const goToConfig = () => {
     ElMessage.error('未找到部署ID');
     return;
   }
-  router.push(`/config?id=${deploymentId}`).catch((err) => {
+  router.push(`/nodes/${deploymentId}`).catch((err) => {
     console.error('Navigation error:', err);
   });
 };
@@ -233,18 +252,18 @@ const startNew = () => {
 
 <style scoped>
 .deploy-wizard {
-  min-height: 100vh;
-  background: #f5f5f7;
+  min-height: 100%;
+  background: #eef0f3;
+  padding: 24px;
 }
 
 .wizard-container {
-  max-width: 900px;
+  max-width: 760px;
   margin: 0 auto;
-  margin-top: 60px;
   background: white;
-  border-radius: 18px;
-  padding: 48px;
-  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.04);
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 32px;
 }
 
 .header {
@@ -253,11 +272,10 @@ const startNew = () => {
 }
 
 .header h1 {
-  font-size: 36px;
+  font-size: 22px;
   font-weight: 600;
-  margin: 0 0 12px 0;
+  margin: 0 0 8px 0;
   color: #1d1d1f;
-  letter-spacing: -0.5px;
 }
 
 .header p {

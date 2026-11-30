@@ -125,9 +125,13 @@ export interface HealthCheckResult {
   isHealthy: boolean;
   serviceRunning: boolean;
   portAccessible: boolean;
+  listeningLocally?: boolean;
   metrics?: SystemMetrics;
   latency?: number;
   error?: string;
+  port?: number;
+  sshConnected?: boolean;
+  configJson?: VpnConfig;
 }
 
 export const deployApi = {
@@ -203,6 +207,35 @@ export const deployApi = {
     return response.data;
   },
 
+  async getLanIp(): Promise<string | null> {
+    const response = await api.get<{ ip: string | null }>('/deploy/lan-ip');
+    return response.data.ip;
+  },
+
+  /**
+   * Download Clash YAML config
+   */
+  async downloadClashConfig(id: string): Promise<string> {
+    const response = await api.get<string>(`/deploy/clash/${id}`, {
+      responseType: 'text',
+    });
+    return response.data;
+  },
+
+  /**
+   * Open firewall port on the remote server
+   */
+  async openFirewallPort(id: string): Promise<{
+    success: boolean;
+    message: string;
+    output?: string;
+  }> {
+    const response = await api.post<{ success: boolean; message: string; output?: string }>(
+      `/deploy/open-port/${id}`,
+    );
+    return response.data;
+  },
+
   /**
    * Start service
    */
@@ -267,6 +300,24 @@ export const deployApi = {
    */
   async deleteDeployment(id: string): Promise<{ success: boolean; message: string }> {
     const response = await api.delete<{ success: boolean; message: string }>(`/deploy/${id}`);
+    return response.data;
+  },
+
+  /**
+   * Uninstall VPN files on the server so it can be redeployed
+   */
+  async uninstall(id: string): Promise<{
+    success: boolean;
+    message: string;
+    output?: string;
+    serverInfo?: {
+      serverIp: string;
+      sshPort: number;
+      username: string;
+      vpnType: VpnType;
+    };
+  }> {
+    const response = await api.post(`/deploy/uninstall/${id}`, {}, { timeout: 45000 });
     return response.data;
   },
 

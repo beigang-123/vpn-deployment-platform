@@ -55,6 +55,10 @@ export class RegisterDto {
   @IsMinPassword()
   @IsNotEmpty()
   password: string;
+
+  @IsOptional()
+  @IsString()
+  name?: string;
 }
 
 export class LoginDto {

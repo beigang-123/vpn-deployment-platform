@@ -1,46 +1,33 @@
 <template>
   <el-config-provider :locale="locale">
-    <div class="app-container">
-      <div v-if="authStore.isAuthenticated" class="nav-menu">
-        <router-link to="/" class="nav-item" :class="{ active: route.path === '/' || route.path.startsWith('/config') }">
-          <el-icon><Position /></el-icon>
-          部署向导
-        </router-link>
-        <router-link to="/management" class="nav-item" :class="{ active: route.path === '/management' }">
-          <el-icon><Monitor /></el-icon>
-          部署管理
-        </router-link>
-        <router-link to="/history" class="nav-item" :class="{ active: route.path === '/history' }">
-          <el-icon><List /></el-icon>
-          部署历史
-        </router-link>
-
-        <div class="nav-spacer"></div>
-
-        <div class="user-menu">
-          <el-dropdown>
-            <div class="user-info">
-              <el-icon><User /></el-icon>
-              <span>{{ authStore.currentUser?.name || authStore.currentUser?.email || '用户' }}</span>
-            </div>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item disabled>
-                  {{ authStore.currentUser?.email }}
-                </el-dropdown-item>
-                <el-dropdown-item divided @click="handleLogout">
-                  <el-icon><SwitchButton /></el-icon>
-                  退出登录
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+    <div v-if="authStore.isAuthenticated" class="shell">
+      <aside class="sidebar">
+        <div class="brand">VPN 部署</div>
+        <nav class="nav">
+          <router-link
+            to="/"
+            class="nav-item"
+            :class="{ active: route.path === '/' || route.path.startsWith('/nodes') }"
+          >
+            节点
+          </router-link>
+          <router-link to="/deploy" class="nav-item" :class="{ active: route.path === '/deploy' }">
+            新建部署
+          </router-link>
+          <router-link to="/history" class="nav-item" :class="{ active: route.path === '/history' }">
+            历史
+          </router-link>
+        </nav>
+        <div class="sidebar-user">
+          <span class="user-email">{{ authStore.currentUser?.email || '用户' }}</span>
+          <button type="button" class="logout" @click="handleLogout">退出</button>
         </div>
-      </div>
-      <div class="content-wrapper">
-        <router-view :key="$route.fullPath" />
-      </div>
+      </aside>
+      <main class="main">
+        <router-view :key="route.fullPath" />
+      </main>
     </div>
+    <router-view v-else />
   </el-config-provider>
 </template>
 
@@ -51,7 +38,6 @@ import { ElMessageBox } from 'element-plus';
 import pinia from './stores';
 import { useAuthStore } from './stores/auth';
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs';
-import { Position, List, Monitor, User, SwitchButton } from '@element-plus/icons-vue';
 
 const locale = zhCn;
 const route = useRoute();
@@ -59,7 +45,6 @@ const authStore = useAuthStore();
 
 provide('pinia', pinia);
 
-// Load user from storage on mount
 onMounted(() => {
   if (authStore.token && !authStore.user) {
     authStore.loadUserFromStorage();
@@ -82,6 +67,16 @@ const handleLogout = async () => {
 </script>
 
 <style>
+:root {
+  --el-color-primary: #2f6fed;
+  --el-color-primary-light-3: #6c97f2;
+  --el-color-primary-light-5: #97b7f6;
+  --el-color-primary-light-7: #c3d6fa;
+  --el-color-primary-light-8: #d6e4fc;
+  --el-color-primary-light-9: #eaf1fe;
+  --el-color-primary-dark-2: #2659be;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -89,169 +84,161 @@ const handleLogout = async () => {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-size: 15px;
   color: #1d1d1f;
-  background: #f5f5f7;
+  background: #eef0f3;
 }
 
 #app {
   min-height: 100vh;
 }
 
-.app-container {
+.shell {
   min-height: 100vh;
   display: flex;
+  background: #eef0f3;
+}
+
+.sidebar {
+  width: 232px;
+  flex-shrink: 0;
+  min-height: 100vh;
+  background: #1a1d23;
+  color: #c8cdd6;
+  display: flex;
   flex-direction: column;
-}
-
-.content-wrapper {
-  flex: 1;
-}
-
-.nav-menu {
-  position: fixed;
+  position: sticky;
   top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1000;
-  background: white;
-  padding: 0 24px;
+  height: 100vh;
+}
+
+.brand {
+  padding: 20px 16px 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.nav {
   display: flex;
-  align-items: center;
-  height: 60px;
-  gap: 8px;
-  border-bottom: 1px solid #e5e5e7;
-}
-
-.nav-spacer {
-  flex: 1;
-}
-
-.user-menu {
-  margin-left: auto;
-}
-
-.user-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: all 0.2s;
-}
-
-.user-info:hover {
-  background-color: #f5f5f7;
-}
-
-.user-info span {
-  font-size: 14px;
-  font-weight: 500;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  font-size: 15px;
-  font-weight: 500;
-  color: #1d1d1f;
-  cursor: pointer;
+  padding: 10px 12px;
   border-radius: 8px;
-  transition: all 0.2s;
+  color: #c8cdd6;
   text-decoration: none;
-}
-
-.nav-item:hover {
-  background-color: #f5f5f7;
-  color: #007aff;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .nav-item.active {
-  color: #007aff;
-  background-color: #f5f5f7;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 3px 0 0 #2f6fed;
 }
 
-.nav-item .el-icon {
-  font-size: 18px;
+.sidebar-user {
+  margin-top: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* Element Plus 苹果风格覆盖 */
+.user-email {
+  font-size: 13px;
+  color: #c8cdd6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  background: #eef0f3;
+}
+
 .el-button--primary {
-  background-color: #007aff;
-  border-color: #007aff;
+  background-color: #2f6fed;
+  border-color: #2f6fed;
 }
 
 .el-button--primary:hover {
-  background-color: #0051d5;
-  border-color: #0051d5;
+  background-color: #2659be;
+  border-color: #2659be;
 }
 
-.el-button--success {
-  background-color: #34c759;
-  border-color: #34c759;
-}
+@media (max-width: 767px) {
+  .shell {
+    flex-direction: column;
+  }
 
-.el-button--success:hover {
-  background-color: #28a745;
-  border-color: #28a745;
-}
+  .sidebar {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    position: sticky;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px;
+    overflow-x: auto;
+  }
 
-.el-button--danger {
-  background-color: #ff3b30;
-  border-color: #ff3b30;
-}
+  .brand {
+    padding: 0 8px;
+    flex-shrink: 0;
+    font-size: 14px;
+  }
 
-.el-button--danger:hover {
-  background-color: #d62926;
-  border-color: #d62926;
-}
+  .nav {
+    flex-direction: row;
+    flex-shrink: 0;
+    padding: 0;
+    gap: 4px;
+  }
 
-.el-tag {
-  border-radius: 6px;
-}
+  .nav-item {
+    white-space: nowrap;
+    padding: 8px;
+    font-size: 13px;
+  }
 
-.el-input__wrapper {
-  border-radius: 8px;
-}
+  .logout {
+    white-space: nowrap;
+  }
 
-.el-input-number .el-input__wrapper {
-  border-radius: 8px;
-}
-
-.el-textarea__inner {
-  border-radius: 8px;
-}
-
-.el-steps {
-  --el-process-text-color: #007aff;
-}
-
-.el-step__head.is-process {
-  color: #007aff;
-  border-color: #007aff;
-}
-
-.el-step__line {
-  background-color: #e5e5e7;
-}
-
-.el-result__title {
-  color: #1d1d1f;
-  font-weight: 600;
-}
-
-.el-result__subtitle {
-  color: #86868b;
-}
-
-.el-alert__title {
-  font-weight: 500;
+  .sidebar-user {
+    margin-top: 0;
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+    border-top: 0;
+    padding: 0 8px;
+    min-width: 0;
+  }
 }
 </style>

@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { EncryptionService } from '../src/modules/encryption/encryption.service';
+import { EncryptionService } from './encryption.service';
 import { ConfigService } from '@nestjs/config';
 
 describe('EncryptionService', () => {

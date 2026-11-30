@@ -1,4 +1,4 @@
-import { Controller, Get, Inject } from '@nestjs/common';
+import { Controller, Get } from '@nestjs/common';
 import { Public } from '../auth/public.decorator';
 import {
   HealthCheck,
@@ -21,15 +21,16 @@ export class HealthController {
 
   @Get()
   @HealthCheck()
-  healthCheck(): HealthCheckResult {
+  healthCheck(): Promise<HealthCheckResult> {
+    const diskPath = process.platform === 'win32'
+      ? (process.env.SystemDrive || 'C:') + '\\'
+      : '/';
+
     return this.health.check([
       () => this.dbHealth.isHealthy('database'),
-      // Memory check - fail if heap > 1GB
       () => this.memory.checkHeap('memory_heap', 1024 * 1024 * 1024),
-      // Memory check - fail if RSS > 1.5GB
       () => this.memory.checkRSS('memory_rss', 1024 * 1024 * 1024 * 1.5),
-      // Disk check - fail if used > 90%
-      () => this.disk.checkStorage('storage', { path: '/', thresholdPercent: 90 }),
+      () => this.disk.checkStorage('storage', { path: diskPath, thresholdPercent: 90 }),
     ]);
   }
 

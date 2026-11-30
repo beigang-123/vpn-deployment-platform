@@ -194,12 +194,12 @@ install_v2ray() {
     log_info "正在下载 V2Ray (架构: $ARCH)..."
     cd /tmp
 
-    # 尝试多种下载方式
     if command -v wget &> /dev/null; then
-        wget -q --show-progress "$DOWNLOAD_URL" -O v2ray.zip || curl -L -o v2ray.zip "$DOWNLOAD_URL"
+        wget -q "$DOWNLOAD_URL" -O v2ray.zip || curl -fsSL -o v2ray.zip "$DOWNLOAD_URL"
     else
-        curl -L -o v2ray.zip "$DOWNLOAD_URL"
+        curl -fsSL -o v2ray.zip "$DOWNLOAD_URL"
     fi
+    log_info "下载完成"
 
     if [ ! -f v2ray.zip ]; then
         log_error "下载失败，尝试使用官方安装脚本"
@@ -253,6 +253,7 @@ configure_v2ray() {
   },
   "inbounds": [
     {
+      "listen": "0.0.0.0",
       "port": $PORT,
       "protocol": "vmess",
       "settings": {
@@ -409,6 +410,10 @@ get_server_ip() {
 generate_client_config() {
     log_info "正在生成客户端配置..."
 
+    # Machine-readable markers for the deployment platform parser
+    echo "VPN_PORT=$PORT"
+    echo "VPN_UUID=$UUID"
+
     # VMess 链接格式
     CONFIG=$(cat <<EOF
 {
@@ -439,9 +444,9 @@ EOF
     echo "        V2Ray 安装完成！"
     echo "=========================================="
     echo ""
-    echo "${GREEN}服务器地址:${NC} $SERVER_IP"
-    echo "${GREEN}服务器端口:${NC} $PORT"
-    echo "${GREEN}用户ID (UUID):${NC} $UUID"
+    echo -e "${GREEN}服务器地址:${NC} $SERVER_IP"
+    echo -e "${GREEN}服务器端口:${NC} $PORT"
+    echo -e "${GREEN}用户ID (UUID):${NC} $UUID"
     echo "${GREEN}协议:${NC} VMess"
     echo "${GREEN}额外ID (alterId):${NC} 0"
     echo "${GREEN}传输协议:${NC} TCP"

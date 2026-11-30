@@ -233,16 +233,17 @@ const handleRegister = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: #eef0f3;
+  padding: 24px;
 }
 
 .login-container {
   width: 100%;
   max-width: 420px;
   background: white;
-  border-radius: 16px;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
   padding: 40px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
 }
 
 .login-header {
@@ -283,6 +284,6 @@ const handleRegister = async () => {
 }
 
 .tips .el-icon {
-  color: #409eff;
+  color: #2f6fed;
 }
 </style>

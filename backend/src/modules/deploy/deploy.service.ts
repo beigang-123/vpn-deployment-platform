@@ -11,6 +11,8 @@ import { IpLocationService } from '../ip-location/ip-location.service';
 import { EncryptionService } from '../encryption/encryption.service';
 import { SCRIPT_PATHS } from '../../constants/deployment.constants';
 import { ParsedConfig } from '../../interfaces/parsed-config.interface';
+import { probeTcpPort } from '../../common/utils/tcp-probe';
+import { LineBuffer } from '../../common/utils/log-sanitizer';
 
 @Injectable()
 export class DeployService {
@@ -81,10 +83,16 @@ export class DeployService {
       const decryptedPrivateKey = dto.privateKey;
 
       // Test connection
-      onLog('正在测试 SSH 连接...');
+      onLog(`正在测试 SSH 连接 ${dto.serverIp}:${dto.sshPort || 22}...`);
+      const portOpen = await probeTcpPort(sshConfig.host, sshConfig.port || 22, 15000);
+      if (!portOpen) {
+        throw new Error(
+          `无法访问 ${sshConfig.host}:${sshConfig.port || 22}。请在云厂商安全组放行 TCP ${sshConfig.port || 22}（SSH），并确认服务器已开机。`,
+        );
+      }
       const connected = await this.sshService.testConnection(sshConfig);
-      if (!connected) {
-        throw new Error('无法通过 SSH 连接到服务器');
+      if (!connected.success) {
+        throw new Error(connected.error || '无法通过 SSH 连接到服务器');
       }
       onLog('SSH 连接成功！');
 
@@ -120,15 +128,17 @@ export class DeployService {
       // 准备脚本参数（如果指定了VPN端口）
       const scriptArgs = dto.vpnPort ? `PORT=${dto.vpnPort}` : '';
 
-      // 使用完整路径执行 bash
+      // 按行清洗 SSH 输出，避免 wget/curl 的 \r 进度条刷屏
+      const logBuffer = new LineBuffer(onLog);
       const result = await this.sshService.executeCommand(
         sshConfig,
         `/bin/bash -c '${scriptArgs} /tmp/${scriptName}'`,
         (output) => {
-          onLog(output);
+          logBuffer.push(output);
         },
         600000, // 10分钟超时
       );
+      logBuffer.flush();
 
       // 检查是否成功（即使退出码不是0）
       const success = result.stdout.includes('安装完成') ||
@@ -145,12 +155,17 @@ export class DeployService {
         throw new Error(`安装失败，未检测到成功标识`);
       }
 
-      // 从日志中解析配置
-      const config = this.configGenerator.parseVpnConfig(result.stdout, dto.serverIp, dto.vpnType);
+      // 从日志中解析配置，再用服务器上的 config.json 覆盖端口（安装脚本使用随机端口）
+      let config = this.configGenerator.parseVpnConfig(result.stdout, dto.serverIp, dto.vpnType);
 
       if (!config || !config.uuid || !config.port) {
         this.logger.error(`无法从输出中解析配置`);
         throw new Error(`配置解析失败`);
+      }
+
+      const remotePort = await this.readRemoteListenPort(sshConfig, dto.vpnType);
+      if (remotePort) {
+        config = this.applyListenPort(config, remotePort, dto.serverIp);
       }
 
       this.logger.log(`成功解析配置: ${config.address}:${config.port}`);
@@ -158,7 +173,7 @@ export class DeployService {
       // Update deployment with config
       await this.deploymentRepository.update(deployment.id, {
         status: DeploymentStatus.COMPLETED,
-        configJson: config,
+        configJson: config as any,
         vpnPort: config.port,
         uuid: config.uuid,
       });
@@ -253,11 +268,10 @@ export class DeployService {
     const sshConfig = this.buildSshConfig(deployment);
 
     const connected = await this.sshService.testConnection(sshConfig);
-    if (connected) {
+    if (connected.success) {
       return { success: true, message: '连接成功' };
-    } else {
-      return { success: false, message: '连接失败' };
     }
+    return { success: false, message: connected.error || '连接失败' };
   }
 
   /**
@@ -267,6 +281,50 @@ export class DeployService {
     const deployment = await this.findDeploymentOrThrow(id);
     await this.deploymentRepository.remove(deployment);
     return { success: true, message: '删除成功' };
+  }
+
+  /**
+   * Uninstall VPN files on the remote host and remove the local record.
+   */
+  async uninstall(id: string): Promise<{
+    success: boolean;
+    message: string;
+    output?: string;
+    serverInfo?: {
+      serverIp: string;
+      sshPort: number;
+      username: string;
+      vpnType: VpnType;
+    };
+  }> {
+    const deployment = await this.findDeploymentOrThrow(id);
+    const sshConfig = this.buildSshConfig(deployment);
+    const serverInfo = {
+      serverIp: deployment.serverIp,
+      sshPort: deployment.sshPort,
+      username: deployment.username,
+      vpnType: deployment.vpnType,
+    };
+
+    try {
+      const result = await this.sshService.uninstallVpn(sshConfig);
+      const cleaned = (result.stdout || '').includes('UNINSTALL_DONE');
+
+      await this.deploymentRepository.remove(deployment);
+
+      return {
+        success: cleaned || result.exitCode === 0,
+        message: '已删除服务器上的安装文件，可以重新部署',
+        output: result.stdout,
+        serverInfo,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `清理失败: ${error.message}`,
+        serverInfo,
+      };
+    }
   }
 
   /**
@@ -283,10 +341,34 @@ export class DeployService {
     const deployment = await this.findDeploymentOrThrow(id);
     const sshConfig = this.buildSshConfig(deployment);
 
-    // 从configJson中获取端口，如果不存在则使用vpnPort字段
-    const configPort = deployment.configJson?.port;
-    const vpnPort = deployment.vpnPort;
-    const port = configPort || vpnPort || 443;
+    let config = deployment.configJson;
+    let port = config?.port || deployment.vpnPort || 0;
+
+    try {
+      const remotePort = await this.readRemoteListenPort(sshConfig, deployment.vpnType);
+      if (remotePort && config) {
+        if (remotePort !== port) {
+          this.logger.warn(
+            `Stored port ${port} does not match server listen port ${remotePort}, syncing`,
+          );
+          config = this.applyListenPort(config, remotePort, deployment.serverIp);
+          await this.deploymentRepository.update(id, {
+            vpnPort: remotePort,
+            configJson: config,
+            uuid: config.uuid,
+          });
+          deployment.configJson = config;
+          deployment.vpnPort = remotePort;
+        }
+        port = remotePort;
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to read remote listen port: ${error.message}`);
+    }
+
+    if (!port) {
+      port = 443;
+    }
 
     const result = await this.sshService.healthCheck(
       sshConfig,
@@ -294,18 +376,66 @@ export class DeployService {
       deployment.vpnType
     );
 
-    // 添加端口信息到返回结果（优先显示配置端口）
-    (result as any).port = configPort || vpnPort || port;
-    (result as any).sshConnected = result.isHealthy || result.serviceRunning || result.portAccessible;
+    const publiclyReachable = await probeTcpPort(deployment.serverIp, port, 5000);
+    const listeningLocally = result.listeningLocally ?? result.portAccessible;
 
-    // Update deployment with health check results (只更新检查时间，不改变状态)
+    (result as any).port = port;
+    (result as any).configJson = config;
+    (result as any).sshConnected = true;
+    (result as any).listeningLocally = listeningLocally;
+    (result as any).portAccessible = publiclyReachable;
+    (result as any).isHealthy = result.serviceRunning && publiclyReachable;
+    if (listeningLocally && !publiclyReachable) {
+      (result as any).error =
+        `服务已在服务器上监听 ${port}，但外网无法连上。请在云服务商安全组放行 TCP ${port}（阿里云/腾讯云控制台 → 安全组 → 入方向）`;
+    }
+
     await this.deploymentRepository.update(id, {
       lastHealthCheck: new Date(),
       latency: result.latency,
-      // 不更新 status 字段，避免影响部署状态
     });
 
     return result;
+  }
+
+  private async readRemoteListenPort(sshConfig: SshConfig, vpnType: VpnType): Promise<number> {
+    const configPath =
+      vpnType === VpnType.V2RAY
+        ? '/usr/local/etc/v2ray/config.json'
+        : '/usr/local/etc/xray/config.json';
+
+    const result = await this.sshService.executeCommand(
+      sshConfig,
+      `cat ${configPath} 2>/dev/null || cat /usr/local/etc/xray/config.json 2>/dev/null || cat /usr/local/etc/v2ray/config.json 2>/dev/null`,
+      undefined,
+      15000,
+    );
+
+    return this.configGenerator.extractListenPort(result.stdout || '');
+  }
+
+  private applyListenPort(config: ParsedConfig, port: number, serverIp: string): ParsedConfig {
+    if (!port || port === config.port) {
+      return config;
+    }
+
+    const protocol = (config.protocol || 'vless') as 'vmess' | 'vless';
+    return {
+      ...config,
+      port,
+      clientConfig: this.configGenerator.generateClientConfig(
+        serverIp,
+        port,
+        config.uuid,
+        protocol,
+      ),
+      shareLink: this.configGenerator.generateShareLink({
+        serverIp,
+        port,
+        uuid: config.uuid,
+        protocol,
+      }),
+    };
   }
 
   /**
@@ -384,39 +514,73 @@ export class DeployService {
   async openFirewallPort(id: string): Promise<{ success: boolean; message: string; output?: string }> {
     const deployment = await this.findDeploymentOrThrow(id);
     const sshConfig = this.buildSshConfig(deployment);
+    const port = deployment.configJson?.port || deployment.vpnPort;
 
-    const port = deployment.configJson?.port || deployment.vpnPort || 443;
+    if (!port) {
+      return { success: false, message: '未找到 VPN 端口，请先完成部署' };
+    }
+
+    const openScript = `
+PORT=${port}
+if command -v python3 >/dev/null 2>&1; then
+python3 - <<'PY'
+import json, os
+for path in ("/usr/local/etc/xray/config.json", "/usr/local/etc/v2ray/config.json"):
+    if not os.path.isfile(path):
+        continue
+    with open(path) as f:
+        data = json.load(f)
+    inbounds = data.get("inbounds") or []
+    if inbounds:
+        inbounds[0]["listen"] = "0.0.0.0"
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+    print("LISTEN_PATCHED", path)
+PY
+fi
+systemctl restart xray 2>/dev/null || true
+systemctl restart v2ray 2>/dev/null || true
+sleep 1
+if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+  firewall-cmd --permanent --add-port=$PORT/tcp || true
+  firewall-cmd --reload || true
+  echo FIREWALLD_OK
+fi
+if command -v ufw >/dev/null 2>&1; then
+  ufw allow $PORT/tcp || true
+  echo UFW_OK
+fi
+if command -v iptables >/dev/null 2>&1; then
+  iptables -C INPUT -p tcp --dport $PORT -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport $PORT -j ACCEPT
+  echo IPTABLES_OK
+fi
+if command -v nft >/dev/null 2>&1; then
+  nft add rule inet filter input tcp dport $PORT accept 2>/dev/null || true
+  echo NFT_OK
+fi
+ss -lnt 2>/dev/null | grep -E ":$PORT" || netstat -lnt 2>/dev/null | grep -E ":$PORT" || true
+echo OPEN_PORT_DONE
+`.trim();
 
     try {
-      // 尝试使用 firewall-cmd (CentOS/RHEL)
-      const firewalldCmd = `firewall-cmd --permanent --add-port=${port}/tcp && firewall-cmd --reload`;
-      let result = await this.sshService.executeCustomCommand(sshConfig, firewalldCmd);
+      const result = await this.sshService.executeCommand(sshConfig, openScript, undefined, 30000);
+      const publiclyReachable = await probeTcpPort(deployment.serverIp, port, 6000);
 
-      if (result.exitCode === 0) {
+      if (publiclyReachable) {
         return {
           success: true,
-          message: `端口 ${port} 已通过 firewalld 开放`,
+          message: `端口 ${port} 已可从外网访问`,
           output: result.stdout,
         };
       }
 
-      // 尝试使用 ufw (Ubuntu/Debian)
-      const ufwCmd = `ufw allow ${port}/tcp`;
-      result = await this.sshService.executeCustomCommand(sshConfig, ufwCmd);
-
-      if (result.exitCode === 0) {
-        return {
-          success: true,
-          message: `端口 ${port} 已通过 ufw 开放`,
-          output: result.stdout,
-        };
-      }
-
-      // 如果都失败，返回错误信息
       return {
         success: false,
-        message: `无法自动开放端口 ${port}，请手动配置防火墙`,
-        output: result.stderr || result.stdout,
+        message:
+          `系统防火墙已处理，但外网仍无法访问 ${deployment.serverIp}:${port}。` +
+          `请在云服务商安全组放行 TCP ${port}（阿里云/腾讯云控制台 → 安全组 → 入方向添加规则）。` +
+          `Xray 已改为监听 0.0.0.0:${port}。`,
+        output: result.stdout || result.stderr,
       };
     } catch (error) {
       return {

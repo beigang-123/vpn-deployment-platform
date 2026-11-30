@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Client } from 'ssh2';
+import { Client, ConnectConfig } from 'ssh2';
 import { Readable } from 'stream';
 import { SystemMetrics, BandwidthMetrics } from '../../entities/deployment.entity';
+import { classifySshError } from '../../common/utils/ssh-error';
 
 export interface SshConfig {
   host: string;
@@ -22,6 +23,7 @@ export interface HealthCheckResult {
   isHealthy: boolean;
   serviceRunning: boolean;
   portAccessible: boolean;
+  listeningLocally?: boolean;
   metrics?: SystemMetrics;
   latency?: number;
   error?: string;
@@ -31,42 +33,65 @@ export interface HealthCheckResult {
 export class SshService {
   private readonly logger = new Logger(SshService.name);
 
+  private sshConnectOptions(config: SshConfig, readyTimeout: number): ConnectConfig {
+    return {
+      host: config.host,
+      port: config.port,
+      username: config.username,
+      password: config.password,
+      privateKey: config.privateKey,
+      readyTimeout,
+      keepaliveInterval: 15000,
+      algorithms: {
+        kex: [
+          'diffie-hellman-group-exchange-sha256',
+          'diffie-hellman-group14-sha256',
+          'ecdh-sha2-nistp256',
+          'curve25519-sha256',
+        ],
+        cipher: [
+          'aes128-ctr',
+          'aes192-ctr',
+          'aes256-ctr',
+          'aes128-gcm',
+          'aes256-gcm',
+        ],
+      },
+    };
+  }
+
   /**
    * Test SSH connection to server
    */
-  async testConnection(config: SshConfig): Promise<boolean> {
+  async testConnection(config: SshConfig): Promise<{ success: boolean; error?: string }> {
     return new Promise((resolve) => {
       const conn = new Client();
       let resolved = false;
+      const readyTimeout = 45000;
+
+      const finish = (success: boolean, error?: string) => {
+        if (resolved) {
+          return;
+        }
+        resolved = true;
+        try {
+          conn.end();
+        } catch {
+          // ignore
+        }
+        resolve(success ? { success: true } : { success: false, error });
+      };
 
       conn
         .on('ready', () => {
           this.logger.log(`SSH连接成功: ${config.host}:${config.port}`);
-          conn.end();
-          resolved = true;
-          resolve(true);
+          finish(true);
         })
         .on('error', (err) => {
           this.logger.error(`SSH连接失败: ${err.message}`);
-          if (!resolved) {
-            resolved = true;
-            resolve(false);
-          }
+          finish(false, classifySshError(err.message));
         })
-        .connect({
-          ...config,
-          readyTimeout: 30000,
-          keepaliveInterval: 10000,
-        });
-
-      // Timeout after 10 seconds
-      setTimeout(() => {
-        if (!resolved) {
-          conn.end();
-          resolved = true;
-          resolve(false);
-        }
-      }, 10000);
+        .connect(this.sshConnectOptions(config, readyTimeout));
     });
   }
 
@@ -132,26 +157,7 @@ export class SshService {
           this.logger.error(`SSH执行错误: ${err.message}`);
           reject(err);
         })
-        .connect({
-          ...config,
-          readyTimeout: 90000,  // 增加到 90 秒
-          keepaliveInterval: 15000,  // 15 秒心跳
-          algorithms: {
-            kex: [
-              'diffie-hellman-group-exchange-sha256',
-              'diffie-hellman-group14-sha256',
-              'ecdh-sha2-nistp256',
-              'curve25519-sha256'
-            ],
-            cipher: [
-              'aes128-ctr',
-              'aes192-ctr',
-              'aes256-ctr',
-              'aes128-gcm',
-              'aes256-gcm'
-            ]
-          }
-        });
+        .connect(this.sshConnectOptions(config, 90000));
     });
   }
 
@@ -200,26 +206,7 @@ export class SshService {
           this.logger.error(`SSH上传错误: ${err.message}`);
           reject(err);
         })
-        .connect({
-          ...config,
-          readyTimeout: 60000,  // 增加到 60 秒
-          keepaliveInterval: 15000,  // 15 秒心跳
-          algorithms: {
-            kex: [
-              'diffie-hellman-group-exchange-sha256',
-              'diffie-hellman-group14-sha256',
-              'ecdh-sha2-nistp256',
-              'curve25519-sha256'
-            ],
-            cipher: [
-              'aes128-ctr',
-              'aes192-ctr',
-              'aes256-ctr',
-              'aes128-gcm',
-              'aes256-gcm'
-            ]
-          }
-        });
+        .connect(this.sshConnectOptions(config, 60000));
     });
   }
 
@@ -339,12 +326,12 @@ export class SshService {
       // Test connection latency
       const startTime = Date.now();
       const connected = await this.testConnection(config);
-      if (!connected) {
+      if (!connected.success) {
         return {
           isHealthy: false,
           serviceRunning: false,
           portAccessible: false,
-          error: 'SSH连接失败',
+          error: connected.error || 'SSH连接失败',
         };
       }
       const latency = Date.now() - startTime;
@@ -379,12 +366,12 @@ export class SshService {
         serviceRunning = false;
       }
 
-      // Check port accessibility (并行检查)
-      let portAccessible = false;
+      // Local LISTEN check only — does not mean the port is reachable from the internet
+      let listeningLocally = false;
       try {
         const portCheck = this.executeCommand(
           config,
-          `netstat -tuln | grep :${vpnPort} || ss -tuln | grep :${vpnPort}`,
+          `ss -lnt 2>/dev/null | grep -E ':${vpnPort}\\s' || netstat -lnt 2>/dev/null | grep -E ':${vpnPort}\\s'`,
           null,
           5000
         );
@@ -392,19 +379,17 @@ export class SshService {
           portCheck,
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
         ]) as ExecResult;
-        portAccessible = result.stdout.includes(`:${vpnPort}`);
+        listeningLocally = result.stdout.includes(`:${vpnPort}`);
       } catch (error) {
-        this.logger.warn(`Port check failed: ${error.message}`);
-        portAccessible = false;
+        this.logger.warn(`Port listen check failed: ${error.message}`);
+        listeningLocally = false;
       }
 
-      // Determine overall health
-      const isHealthy = serviceRunning && portAccessible;
-
       return {
-        isHealthy,
+        isHealthy: serviceRunning && listeningLocally,
         serviceRunning,
-        portAccessible,
+        portAccessible: listeningLocally,
+        listeningLocally,
         metrics,
         latency,
       };
@@ -437,6 +422,32 @@ export class SshService {
     } catch (error) {
       return { success: false, message: error.message };
     }
+  }
+
+  /**
+   * Remove downloaded VPN binaries, config, and services so the host can be reinstalled.
+   */
+  async uninstallVpn(config: SshConfig): Promise<ExecResult> {
+    const script = `
+systemctl stop xray 2>/dev/null || true
+systemctl stop v2ray 2>/dev/null || true
+systemctl disable xray 2>/dev/null || true
+systemctl disable v2ray 2>/dev/null || true
+rc-service xray stop 2>/dev/null || true
+rc-service v2ray stop 2>/dev/null || true
+pkill -x xray 2>/dev/null || true
+pkill -x v2ray 2>/dev/null || true
+rm -f /etc/systemd/system/xray.service /etc/systemd/system/v2ray.service
+rm -f /etc/init.d/xray /etc/init.d/v2ray
+systemctl daemon-reload 2>/dev/null || true
+rm -rf /usr/local/etc/xray /usr/local/etc/v2ray /var/log/xray /var/log/v2ray
+rm -f /usr/local/bin/xray /usr/local/bin/v2ray /usr/local/bin/v2ctl
+rm -f /usr/local/bin/geoip.dat /usr/local/bin/geosite.dat /usr/local/bin/geoip-only-cn-private.dat
+rm -f /tmp/xray.zip /tmp/v2ray.zip /tmp/install-xray.sh /tmp/install-v2ray.sh
+echo UNINSTALL_DONE
+`.trim();
+
+    return this.executeCommand(config, script, undefined, 30000);
   }
 
   /**

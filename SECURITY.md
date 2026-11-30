@@ -78,9 +78,10 @@ We will:
    - Generated configurations use UUID for authentication
    - Ensure UUID is properly randomized and secure
 
-4. **Database Access**
-   - Use least privilege principle for database user
-   - Enable database connection encryption
+4. **Database file**
+   - The database is the SQLite file `vpn_deploy.sqlite`
+   - Restrict it with `chmod 600` on the host that runs the backend
+   - Back it up by copying the file while the backend is stopped
 
 ## Dependency Security
 
@@ -103,7 +104,7 @@ npm audit fix
 
 Before deploying to production:
 
-- [ ] Change all default passwords
+- [ ] Set strong `JWT_SECRET` and `ENCRYPTION_KEY`
 - [ ] Set strong `NODE_ENV=production`
 - [ ] Configure proper CORS origin
 - [ ] Enable HTTPS

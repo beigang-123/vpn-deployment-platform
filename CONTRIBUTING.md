@@ -38,7 +38,6 @@ Enhancement suggestions are welcome! Please provide:
 ### Prerequisites
 
 - Node.js 18+ and npm
-- MySQL 8.0+
 - SSH access to a VPS for testing deployments
 
 ### Installation
@@ -59,7 +58,7 @@ cd ../frontend && npm install
 3. Configure environment:
 ```bash
 cp backend/.env.example backend/.env
-# Edit backend/.env with your database credentials
+# Set JWT_SECRET and ENCRYPTION_KEY. The SQLite file is created on startup.
 ```
 
 4. Start development servers:

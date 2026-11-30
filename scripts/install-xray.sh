@@ -193,12 +193,12 @@ install_xray() {
     log_info "正在下载 Xray (架构: $ARCH)..."
     cd /tmp
 
-    # 尝试多种下载方式
     if command -v wget &> /dev/null; then
-        wget -q --show-progress "$DOWNLOAD_URL" -O xray.zip || curl -L -o xray.zip "$DOWNLOAD_URL"
+        wget -q "$DOWNLOAD_URL" -O xray.zip || curl -fsSL -o xray.zip "$DOWNLOAD_URL"
     else
-        curl -L -o xray.zip "$DOWNLOAD_URL"
+        curl -fsSL -o xray.zip "$DOWNLOAD_URL"
     fi
+    log_info "下载完成"
 
     if [ ! -f xray.zip ]; then
         log_error "下载失败，尝试使用官方安装脚本"
@@ -251,6 +251,7 @@ configure_xray() {
   },
   "inbounds": [
     {
+      "listen": "0.0.0.0",
       "port": $PORT,
       "protocol": "vless",
       "settings": {
@@ -439,6 +440,10 @@ get_server_ip() {
 generate_client_config() {
     log_info "正在生成客户端配置..."
 
+    # Machine-readable markers for the deployment platform parser
+    echo "VPN_PORT=$PORT"
+    echo "VPN_UUID=$UUID"
+
     # VLESS 链接格式
     VLESS_LINK="vless://${UUID}@${SERVER_IP}:${PORT}?encryption=none&security=none&type=tcp#${SERVER_IP}"
 
@@ -447,9 +452,9 @@ generate_client_config() {
     echo "        Xray 安装完成！"
     echo "=========================================="
     echo ""
-    echo "${GREEN}服务器地址:${NC} $SERVER_IP"
-    echo "${GREEN}服务器端口:${NC} $PORT"
-    echo "${GREEN}用户ID (UUID):${NC} $UUID"
+    echo -e "${GREEN}服务器地址:${NC} $SERVER_IP"
+    echo -e "${GREEN}服务器端口:${NC} $PORT"
+    echo -e "${GREEN}用户ID (UUID):${NC} $UUID"
     echo "${GREEN}协议:${NC} VLESS"
     echo "${GREEN}加密:${NC} none"
     echo "${GREEN}传输:${NC} TCP"

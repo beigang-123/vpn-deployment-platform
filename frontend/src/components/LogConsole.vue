@@ -16,6 +16,17 @@
         </el-button>
       </div>
     </div>
+    <div v-if="showProgress" class="console-progress">
+      <el-progress
+        :percentage="deployProgress.percent"
+        :status="progressStatus"
+        :stroke-width="10"
+      />
+      <div class="progress-meta">
+        <el-icon v-if="isDeploying" class="spinner"><Loading /></el-icon>
+        <span>{{ progressLabel }}</span>
+      </div>
+    </div>
     <div ref="logContainer" class="console-body">
       <div v-if="logs.length === 0" class="empty">
         <el-empty description="暂无日志" :image-size="80" />
@@ -29,10 +40,6 @@
         <span class="log-message">{{ log.message }}</span>
       </div>
     </div>
-    <div v-if="isDeploying" class="console-footer">
-      <el-icon class="spinner"><Loading /></el-icon>
-      <span>正在部署...</span>
-    </div>
   </div>
 </template>
 
@@ -41,7 +48,7 @@ import { ref, watch, nextTick, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Monitor, DocumentCopy, Delete, Loading } from '@element-plus/icons-vue';
 import { useDeployStore } from '@/stores/deploy';
-import type { DeployLog } from '@/stores/deploy';
+import { getDeployProgress } from '@/utils/deploy-progress';
 
 const deployStore = useDeployStore();
 
@@ -49,6 +56,30 @@ const logContainer = ref<HTMLElement>();
 
 const logs = computed(() => deployStore.logs);
 const isDeploying = computed(() => deployStore.deployStatus === 'deploying');
+const deployProgress = computed(() =>
+  getDeployProgress(logs.value.map((log) => log.message)),
+);
+const showProgress = computed(
+  () => isDeploying.value || deployProgress.value.percent > 0,
+);
+const progressStatus = computed(() => {
+  if (deployStore.deployStatus === 'failed') {
+    return 'exception';
+  }
+  if (deployStore.deployStatus === 'completed' || deployProgress.value.percent >= 100) {
+    return 'success';
+  }
+  return undefined;
+});
+const progressLabel = computed(() => {
+  if (deployStore.deployStatus === 'failed') {
+    return '部署失败';
+  }
+  if (isDeploying.value) {
+    return `${deployProgress.value.label}（${deployProgress.value.percent}%）`;
+  }
+  return deployProgress.value.label;
+});
 
 // Auto-scroll to bottom when new logs arrive
 watch(
@@ -94,10 +125,10 @@ const clearLogs = () => {
 
 <style scoped>
 .log-console {
-  border: 1px solid #e5e5e7;
+  border: 1px solid #1a1d23;
   border-radius: 12px;
   overflow: hidden;
-  background: #1e1e1e;
+  background: #1a1d23;
 }
 
 .console-header {
@@ -105,9 +136,9 @@ const clearLogs = () => {
   justify-content: space-between;
   align-items: center;
   padding: 12px 16px;
-  background: #2d2d2d;
-  border-bottom: 1px solid #3e3e3e;
-  color: #e0e0e0;
+  background: #1a1d23;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e8eaed;
 }
 
 .console-header h4 {
@@ -175,7 +206,7 @@ const clearLogs = () => {
 }
 
 .log-entry.info .log-message {
-  color: #e0e0e0;
+  color: #e8eaed;
 }
 
 .log-entry.success .log-message {
@@ -186,15 +217,27 @@ const clearLogs = () => {
   color: #ff3b30;
 }
 
-.console-footer {
+.console-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #1a1d23;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e8eaed;
+  font-size: 13px;
+}
+
+.progress-meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
-  background: #2d2d2d;
-  border-top: 1px solid #3e3e3e;
-  color: #007aff;
-  font-size: 13px;
+  color: #a0c4ff;
+}
+
+.console-progress :deep(.el-progress__text) {
+  color: #e8eaed;
+  min-width: 42px;
 }
 
 .spinner {

@@ -41,11 +41,11 @@
 - 🔐 **SSH Authentication** - Secure SSH connection with password or private key support
 - 📱 **QR Code Support** - Scan QR code with mobile apps for quick configuration import
 - 📥 **Config Download** - Download JSON configuration files or copy share links
-- 🎨 **Modern UI** - Beautiful, responsive interface built with Vue 3 and Element Plus
+- 🎨 **Console** - After login, a left sidebar opens on the node list. New deployment and history are separate pages
 - 🌐 **WebSocket** - Real-time communication for deployment status updates
-- 💾 **Database Storage** - Persistent storage of deployment history and configurations
+- 💾 **SQLite** - Users and deployments are stored in a local `vpn_deploy.sqlite` file. No separate database server is required
 - 🔄 **Multi-Protocol Support** - Support for both V2Ray (VMess) and Xray (VLESS)
-- 🔧 **Management Dashboard** - Manage and monitor your VPN deployments
+- 🔧 **Node actions** - Diagnose, restart, start, stop, clean up, or delete a deployment from its card
 
 ## 📸 Screenshots
 
@@ -65,7 +65,7 @@
 ### Backend
 - **[NestJS](https://nestjs.com/)** - A progressive Node.js framework for building efficient and scalable server-side applications
 - **[TypeORM](https://typeorm.io/)** - ORM for database operations with TypeScript
-- **[MySQL](https://www.mysql.com/)** - Relational database for data persistence
+- **[SQLite](https://www.sqlite.org/)** - Local SQL database file for data persistence
 - **[SSH2](https://github.com/mscdex/ssh2)** - SSH2 client for secure server connections
 - **[Socket.io](https://socket.io/)** - Real-time bidirectional event-based communication
 - **[TypeScript](https://www.typescriptlang.org/)** - Type-safe JavaScript
@@ -84,7 +84,6 @@
 ### Prerequisites
 
 - **Node.js** 18 or higher
-- **MySQL** 8.0 or higher
 - **A server** with SSH access (Ubuntu 20.04+, CentOS 7+, or Debian 10+ recommended)
 
 ### Option 1: Docker Deployment (Recommended)
@@ -162,7 +161,7 @@ npm install
 cp .env.example .env
 ```
 
-Edit `.env` with your database configuration:
+Edit `.env` with your keys. The database is the local file `vpn_deploy.sqlite` in the backend directory. Set `SQLITE_PATH` only when you want a different file.
 
 ```env
 # Server Configuration
@@ -170,11 +169,7 @@ PORT=3001
 NODE_ENV=development
 
 # Database Configuration
-DB_HOST=localhost
-DB_PORT=3306
-DB_USERNAME=root
-DB_PASSWORD=your_secure_password_here
-DB_DATABASE=vpn_deploy
+# SQLITE_PATH=vpn_deploy.sqlite
 
 # CORS Configuration
 # Comma-separated list of allowed origins
@@ -208,26 +203,11 @@ THROTTLER_LIMIT=100
 LOG_LEVEL=info
 ```
 
-#### 4. Initialize Database
+#### 4. Database
 
-**Quick Setup (Recommended)**:
+No separate database server is required. On startup, TypeORM opens `backend/vpn_deploy.sqlite` and creates the `users` and `deployments` tables.
 
-```bash
-# Import database schema
-mysql -u root -p < backend/database/init.sql
-```
-
-Or see [DATABASE_SETUP.md](DATABASE_SETUP.md) for detailed instructions including:
-- Manual database setup
-- Production database user creation
-- Backup and restore procedures
-- Troubleshooting common issues
-
-The database will be automatically created with:
-- ✅ `deployments` table with all required fields
-- ✅ Indexes for optimal performance
-- ✅ Views for common queries
-- ✅ Stored procedures for maintenance
+To back up, copy `vpn_deploy.sqlite`. See [DATABASE_SETUP.md](DATABASE_SETUP.md).
 
 #### 5. Install Frontend Dependencies
 
@@ -274,8 +254,12 @@ npm run dev
 
 #### 8. Access the Application
 
-- **Frontend**: http://localhost:3000
+Development servers:
+
+- **Frontend**: http://localhost:5173
 - **Backend API**: http://localhost:3001
+
+Docker Compose serves the frontend at http://localhost:3000.
 
 ## 📂 Project Structure
 
@@ -292,17 +276,21 @@ vpn-deployment-platform/
 │   │   │   └── config/          # Configuration module
 │   │   ├── gateway/             # WebSocket gateway
 │   │   │   └── socket.gateway.ts
-│   │   ├── entities/            # Database entities
+│   │   ├── entities/            # TypeORM entities
+│   │   │   ├── user.entity.ts
 │   │   │   └── deployment.entity.ts
 │   │   └── main.ts              # Application entry point
 │   ├── .env.example             # Environment variables template
-│   └── package.json
+│   └── package.json             # SQLite file vpn_deploy.sqlite is created here at startup
 │
 ├── frontend/                     # Vue 3 Frontend Application
 │   ├── src/
-│   │   ├── views/               # Page components
-│   │   │   ├── DeployWizard.vue
-│   │   │   └── ConfigDownload.vue
+│   │   ├── views/
+│   │   │   ├── Login.vue            # /login
+│   │   │   ├── ServerManagement.vue # /  node list
+│   │   │   ├── DeployWizard.vue     # /deploy
+│   │   │   ├── DeployList.vue       # /history
+│   │   │   └── ConfigDownload.vue   # /nodes/:id
 │   │   ├── components/          # Reusable components
 │   │   │   ├── ServerForm.vue
 │   │   │   ├── VpnTypeSelector.vue
@@ -331,27 +319,22 @@ vpn-deployment-platform/
 
 ## 📚 Usage
 
+Sign in first. The sidebar has three entries.
+
+| Entry | Path | What it shows |
+| --- | --- | --- |
+| Nodes | `/` | Deployment cards: status, VPN type, region, SSH port, latency, and time |
+| New deployment | `/deploy` | Four steps: server, VPN type, live logs, done |
+| History | `/history` | Table of past deployments |
+
+From a node card, open its configuration at `/nodes/:id` to copy the share link, scan a QR code, or download JSON and Clash. The card also runs diagnosis, restart, start, stop, cleanup, and delete. `/management` opens the node list. `/config?id=<id>` opens that node's configuration page.
+
 ### Deploy a VPN Server
 
-1. **Enter Server Information**
-   - Input your server IP address
-   - Provide SSH port (default: 22)
-   - Enter username (default: root)
-   - Enter password or upload private key
-
-2. **Select VPN Type**
-   - **V2Ray (VMess)** - Stable and widely supported
-   - **Xray (VLESS)** - Better performance and newer protocol
-
-3. **Start Deployment**
-   - Click "Start Deployment" button
-   - Monitor real-time installation logs
-   - Wait for completion confirmation
-
-4. **Get Configuration**
-   - Scan QR code with mobile VPN apps (v2rayN, Shadowrocket, etc.)
-   - Download JSON configuration file
-   - Copy share link for manual import
+1. Open **New deployment** and enter the server IP, SSH port, username, and a password or private key.
+2. Choose **V2Ray (VMess)** or **Xray (VLESS)**.
+3. Start the deployment and watch the log console.
+4. When it finishes, open the node configuration.
 
 ## 🔌 API Documentation
 
@@ -414,8 +397,8 @@ GET /api/config/download/:id
 - ✅ **CORS Protection** - Configurable origin whitelist
 - ✅ **Security Headers** - Helmet middleware for secure HTTP headers
 - ✅ **Input Validation** - Strong password requirements, IP/port validation
+- ✅ **SQLite file** - Accounts and deployments live in `vpn_deploy.sqlite`. SSH passwords and private keys are encrypted before they are written
 - ✅ **SSH Credentials** - Passwords and private keys encrypted, never logged
-- ✅ **In-Memory Only** - Private keys handled in memory, never written to disk
 - ⚠️ **Use HTTPS** in production environments
 - ⚠️ **Generate Strong Keys** - Use secure JWT_SECRET and ENCRYPTION_KEY in production
 - ✅ Regular **security audits** for dependencies
@@ -509,18 +492,18 @@ This tool is for educational and authorized testing purposes only. Users are res
 - 🔐 **SSH 认证** - 支持密码或私钥的安全 SSH 连接
 - 📱 **二维码支持** - 使用移动应用扫描二维码快速导入配置
 - 📥 **配置下载** - 下载 JSON 配置文件或复制分享链接
-- 🎨 **现代化界面** - 基于 Vue 3 和 Element Plus 构建的精美响应式界面
+- 🎨 **控制台** - 登录后左侧栏打开节点列表。新建部署和历史是另外两个页面
 - 🌐 **WebSocket 通信** - 实时双向事件通信
-- 💾 **数据库存储** - 持久化存储部署历史和配置
+- 💾 **SQLite** - 用户和部署记录保存在本地 `vpn_deploy.sqlite`。不需要单独安装数据库
 - 🔄 **多协议支持** - 支持 V2Ray (VMess) 和 Xray (VLESS) 协议
-- 🔧 **管理面板** - 管理和监控您的 VPN 部署
+- 🔧 **节点操作** - 在卡片上诊断、重启、启动、停止、清理或删除部署
 
 ## 🛠 技术栈
 
 ### 后端技术
 - **[NestJS](https://nestjs.com/)** - 用于构建高效可扩展的服务器端应用的渐进式 Node.js 框架
 - **[TypeORM](https://typeorm.io/)** - 支持 TypeScript 的 ORM 数据库操作工具
-- **[MySQL](https://www.mysql.com/)** - 关系型数据库，用于数据持久化
+- **[SQLite](https://www.sqlite.org/)** - 本地 SQL 数据库文件，用于数据持久化
 - **[SSH2](https://github.com/mscdex/ssh2)** - 安全服务器连接的 SSH2 客户端
 - **[Socket.io](https://socket.io/)** - 实时双向事件通信
 - **[TypeScript](https://www.typescriptlang.org/)** - 类型安全的 JavaScript
@@ -539,7 +522,6 @@ This tool is for educational and authorized testing purposes only. Users are res
 ### 前置要求
 
 - **Node.js** 18 或更高版本
-- **MySQL** 8.0 或更高版本
 - **具有 SSH 访问权限的服务器**（推荐 Ubuntu 20.04+、CentOS 7+ 或 Debian 10+）
 
 ### 方式 1：Docker 部署（推荐）
@@ -617,7 +599,7 @@ npm install
 cp .env.example .env
 ```
 
-编辑 `.env` 文件，配置数据库信息：
+编辑 `.env` 文件。数据库是后端目录里的 `vpn_deploy.sqlite`。只有要换文件位置时才设置 `SQLITE_PATH`。
 
 ```env
 # 服务器配置
@@ -625,36 +607,17 @@ PORT=3001
 NODE_ENV=development
 
 # 数据库配置
-DB_HOST=localhost
-DB_PORT=3306
-DB_USERNAME=root
-DB_PASSWORD=your_secure_password_here
-DB_DATABASE=vpn_deploy
+# SQLITE_PATH=vpn_deploy.sqlite
 
 # CORS 配置
 CORS_ORIGIN=*
 ```
 
-#### 4. 初始化数据库
+#### 4. 数据库
 
-**快速设置（推荐）**：
+不需要单独安装数据库。后端启动时打开 `backend/vpn_deploy.sqlite`，并由 TypeORM 创建 `users` 和 `deployments` 表。
 
-```bash
-# 导入数据库结构
-mysql -u root -p < backend/database/init.sql
-```
-
-或查看 [DATABASE_SETUP.md](DATABASE_SETUP.md) 获取详细说明，包括：
-- 手动数据库设置
-- 生产环境数据库用户创建
-- 备份和恢复流程
-- 常见问题故障排除
-
-数据库将自动创建：
-- ✅ `deployments` 表及所有必需字段
-- ✅ 性能优化的索引
-- ✅ 常用查询的视图
-- ✅ 维护用的存储过程
+备份时复制 `vpn_deploy.sqlite`。详见 [DATABASE_SETUP.md](DATABASE_SETUP.md)。
 
 #### 5. 安装前端依赖
 
@@ -691,8 +654,12 @@ npm run dev
 
 #### 8. 访问应用
 
-- **前端界面**: http://localhost:3000
+开发服务器：
+
+- **前端界面**: http://localhost:5173
 - **后端 API**: http://localhost:3001
+
+Docker Compose 的前端地址是 http://localhost:3000。
 
 ## 📂 项目结构
 
@@ -709,17 +676,21 @@ vpn-deployment-platform/
 │   │   │   └── config/          # 配置模块
 │   │   ├── gateway/             # WebSocket 网关
 │   │   │   └── socket.gateway.ts
-│   │   ├── entities/            # 数据库实体
+│   │   ├── entities/            # TypeORM 实体
+│   │   │   ├── user.entity.ts
 │   │   │   └── deployment.entity.ts
 │   │   └── main.ts              # 应用入口文件
 │   ├── .env.example             # 环境变量模板
-│   └── package.json
+│   └── package.json             # 启动后在此目录生成 vpn_deploy.sqlite
 │
 ├── frontend/                     # Vue 3 前端应用
 │   ├── src/
-│   │   ├── views/               # 页面组件
-│   │   │   ├── DeployWizard.vue
-│   │   │   └── ConfigDownload.vue
+│   │   ├── views/
+│   │   │   ├── Login.vue            # /login
+│   │   │   ├── ServerManagement.vue # /  节点
+│   │   │   ├── DeployWizard.vue     # /deploy
+│   │   │   ├── DeployList.vue       # /history
+│   │   │   └── ConfigDownload.vue   # /nodes/:id
 │   │   ├── components/          # 可复用组件
 │   │   │   ├── ServerForm.vue
 │   │   │   ├── VpnTypeSelector.vue
@@ -748,27 +719,22 @@ vpn-deployment-platform/
 
 ## 📚 使用指南
 
+先登录。侧栏有三个入口。
+
+| 入口 | 路径 | 内容 |
+| --- | --- | --- |
+| 节点 | `/` | 部署卡片：状态、VPN 类型、地区、SSH 端口、延迟、时间 |
+| 新建部署 | `/deploy` | 四步：服务器、类型、实时日志、完成 |
+| 历史 | `/history` | 以往部署的表格 |
+
+从节点卡片进入 `/nodes/:id`，可以复制分享链接、扫二维码，或下载 JSON 和 Clash。卡片上还可以诊断、重启、启动、停止、清理和删除。`/management` 会打开节点列表。`/config?id=<id>` 会打开对应节点的配置页。
+
 ### 部署 VPN 服务器
 
-1. **输入服务器信息**
-   - 输入服务器 IP 地址
-   - 提供 SSH 端口（默认：22）
-   - 输入用户名（默认：root）
-   - 输入密码或上传私钥
-
-2. **选择 VPN 类型**
-   - **V2Ray (VMess)** - 稳定且广泛支持
-   - **Xray (VLESS)** - 性能更好且协议更新
-
-3. **开始部署**
-   - 点击"开始部署"按钮
-   - 监控实时安装日志
-   - 等待完成确认
-
-4. **获取配置**
-   - 使用移动端 VPN 应用扫描二维码（v2rayN、Shadowrocket 等）
-   - 下载 JSON 配置文件
-   - 复制分享链接进行手动导入
+1. 打开**新建部署**，填写服务器 IP、SSH 端口、用户名，以及密码或私钥。
+2. 选择 **V2Ray (VMess)** 或 **Xray (VLESS)**。
+3. 开始部署，并查看日志。
+4. 完成后打开该节点的配置页。
 
 ## 🔌 API 文档
 
@@ -831,8 +797,8 @@ GET /api/config/download/:id
 - ✅ **CORS 保护** - 可配置的来源白名单
 - ✅ **安全头** - Helmet 中间件提供安全的 HTTP 头
 - ✅ **输入验证** - 强密码要求、IP/端口验证
+- ✅ **SQLite 文件** - 账号和部署记录在 `vpn_deploy.sqlite`。SSH 密码和私钥加密后再写入
 - ✅ **SSH 凭证安全** - 密码和私钥加密，永不记录日志
-- ✅ **仅内存处理** - 私钥仅在内存中处理，从不写入磁盘
 - ⚠️ **生产环境使用 HTTPS**
 - ⚠️ **生成强密钥** - 生产环境使用安全的 JWT_SECRET 和 ENCRYPTION_KEY
 - ✅ 定期对依赖项进行**安全审计**

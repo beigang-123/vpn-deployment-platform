@@ -5,7 +5,7 @@
         <div class="header-content">
           <div class="title">
             <el-icon><List /></el-icon>
-            <h2>部署历史</h2>
+            <h1>历史</h1>
           </div>
           <div class="header-actions">
             <el-button :icon="Refresh" @click="loadDeployments" :loading="loading">刷新</el-button>
@@ -61,7 +61,7 @@
                 详情
               </el-button>
               <el-button
-                v-if="row.status === 'completed'"
+                v-if="row.configJson"
                 size="small"
                 type="success"
                 @click="viewConfig(row)"
@@ -110,7 +110,7 @@
 
         <el-divider />
 
-        <div v-if="selectedDeployment.configJson && selectedDeployment.status === 'completed'" class="config-section">
+        <div v-if="selectedDeployment.configJson" class="config-section">
           <h3>
             <el-icon><Connection /></el-icon>
             连接信息
@@ -197,7 +197,7 @@ onMounted(() => {
 });
 
 const goToDeploy = () => {
-  router.push('/').catch((err) => {
+  router.push('/deploy').catch((err) => {
     console.error('Navigation error:', err);
   });
 };
@@ -208,7 +208,7 @@ const viewDetail = (row: DeployResponse) => {
 };
 
 const viewConfig = (row: DeployResponse) => {
-  router.push(`/config?id=${row.id}`);
+  router.push(`/nodes/${row.id}`);
 };
 
 const copyShareLink = (link: string) => {
@@ -223,6 +223,11 @@ const getStatusType = (status: string) => {
   const statusMap: Record<string, string> = {
     pending: 'info',
     deploying: 'warning',
+    running: 'success',
+    stopped: 'info',
+    starting: 'warning',
+    restarting: 'warning',
+    error: 'danger',
     completed: 'success',
     failed: 'danger',
   };
@@ -233,6 +238,11 @@ const getStatusText = (status: string) => {
   const textMap: Record<string, string> = {
     pending: '等待中',
     deploying: '部署中',
+    running: '运行中',
+    stopped: '已停止',
+    starting: '启动中',
+    restarting: '重启中',
+    error: '异常',
     completed: '已完成',
     failed: '失败',
   };
@@ -246,23 +256,22 @@ const formatDate = (date: string) => {
 
 <style scoped>
 .deploy-list {
-  min-height: 100vh;
-  background: #f5f5f7;
-  padding-top: 80px;
+  min-height: 100%;
+  background: #eef0f3;
+  padding: 24px;
 }
 
 .header {
-  background: white;
-  border-bottom: 1px solid #e5e5e7;
-  padding: 16px 24px;
+  background: transparent;
+  height: auto;
+  padding: 0 0 16px;
 }
 
 .header-content {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  max-width: 1200px;
-  margin: 0 auto;
+  gap: 16px;
 }
 
 .title {
@@ -284,17 +293,18 @@ const formatDate = (date: string) => {
   padding: 24px;
 }
 
-.title h2 {
-  font-size: 20px;
+.title h1 {
+  font-size: 22px;
   font-weight: 600;
   margin: 0;
   color: #1d1d1f;
 }
 
 .main {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 16px;
 }
 
 .detail-content {

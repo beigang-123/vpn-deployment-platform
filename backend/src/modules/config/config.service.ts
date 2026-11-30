@@ -12,7 +12,7 @@ export class ConfigService {
 
   async getDeploymentConfig(id: string): Promise<any> {
     const deployment = await this.deploymentRepository.findOne({ where: { id } });
-    if (!deployment || deployment.status !== 'completed') {
+    if (!deployment?.configJson) {
       return null;
     }
     return deployment.configJson;

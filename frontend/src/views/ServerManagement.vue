@@ -3,7 +3,7 @@
     <div class="header">
       <div class="header-content">
         <div class="title">
-          <h2>部署管理</h2>
+          <h1>节点</h1>
         </div>
         <div class="header-actions">
           <el-button :icon="Refresh" @click="loadDeployments" :loading="loading">刷新</el-button>
@@ -51,20 +51,20 @@
               </el-icon>
               <div class="server-details">
                 <h3>{{ server.nodeName || server.serverIp }}</h3>
-                <span>{{ server.serverIp }}</span>
+                <span class="server-ip">{{ server.serverIp }}</span>
               </div>
             </div>
-            <el-tag :type="getStatusType(server.status)">
+            <span class="status-pill" :class="statusTone(server.status)">
               {{ getStatusText(server.status) }}
-            </el-tag>
+            </span>
           </div>
 
           <div class="card-body">
             <div class="info-row">
               <span class="label">状态:</span>
-              <el-tag :type="getStatusType(server.status)" size="small">
+              <span class="status-pill" :class="statusTone(server.status)">
                 {{ getStatusText(server.status) }}
-              </el-tag>
+              </span>
             </div>
             <div class="info-row">
               <span class="label">VPN类型:</span>
@@ -117,7 +117,8 @@
                   <el-dropdown-item command="restart">重启服务</el-dropdown-item>
                   <el-dropdown-item command="start">启动服务</el-dropdown-item>
                   <el-dropdown-item command="stop">停止服务</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                  <el-dropdown-item command="uninstall" divided>清理安装文件</el-dropdown-item>
+                  <el-dropdown-item command="delete">删除记录</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -187,10 +188,12 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Refresh, SuccessFilled, WarningFilled, Clock, CircleCheckFilled, ArrowDown, Loading } from '@element-plus/icons-vue';
+import { Plus, Refresh, WarningFilled, Clock, CircleCheckFilled, ArrowDown, Loading } from '@element-plus/icons-vue';
 import { deployApi, type DeployResponse } from '@/services/api';
+import { useDeployStore } from '@/stores/deploy';
 
 const router = useRouter();
+const deployStore = useDeployStore();
 const deployments = ref<DeployResponse[]>([]);
 const loading = ref(false);
 const selectedServers = ref<string[]>([]);
@@ -230,11 +233,11 @@ onMounted(() => {
 });
 
 const goToDeploy = () => {
-  router.push('/');
+  router.push('/deploy');
 };
 
 const viewConfig = (server: DeployResponse) => {
-  router.push(`/config?id=${server.id}`);
+  router.push(`/nodes/${server.id}`);
 };
 
 const deleteServer = async (id: string) => {
@@ -251,6 +254,36 @@ const deleteServer = async (id: string) => {
       ElMessage.error('删除失败');
     }
   }).catch(() => {});
+};
+
+const uninstallServer = async (id: string) => {
+  try {
+    await ElMessageBox.confirm(
+      '将停止服务并删除服务器上已下载的 Xray/V2Ray 文件，然后可重新部署。',
+      '清理安装文件',
+      {
+        confirmButtonText: '清理',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    );
+  } catch {
+    return { cancelled: true };
+  }
+
+  const result = await deployApi.uninstall(id);
+  if (result.success && result.serverInfo) {
+    deployStore.reset();
+    deployStore.setServerInfo({
+      serverIp: result.serverInfo.serverIp,
+      sshPort: result.serverInfo.sshPort,
+      username: result.serverInfo.username,
+      password: '',
+      privateKey: '',
+    });
+    deployStore.setVpnType(result.serverInfo.vpnType as 'v2ray' | 'xray');
+  }
+  return result;
 };
 
 const checkHealth = async (id: string) => {
@@ -275,11 +308,16 @@ const checkHealth = async (id: string) => {
 };
 
 const handleServerAction = async (command: string, id: string) => {
+  if (command === 'delete') {
+    await deleteServer(id);
+    return;
+  }
+
   const actionMap: Record<string, () => Promise<any>> = {
     restart: () => deployApi.restartService(id),
     start: () => deployApi.startService(id),
     stop: () => deployApi.stopService(id),
-    delete: () => deleteServer(id),
+    uninstall: () => uninstallServer(id),
   };
 
   const action = actionMap[command];
@@ -293,27 +331,25 @@ const handleServerAction = async (command: string, id: string) => {
   try {
     const result = await action();
     loading.close();
+    if (result?.cancelled) {
+      return;
+    }
     ElMessage.success(result.message || '操作成功');
     await loadDeployments();
+    if (command === 'uninstall' && result?.success) {
+      router.push('/deploy');
+    }
   } catch (error: any) {
     loading.close();
     ElMessage.error(error.response?.data?.message || '操作失败');
   }
 };
 
-const getStatusType = (status: string) => {
-  const map: Record<string, string> = {
-    pending: 'info',
-    deploying: 'warning',
-    running: 'success',
-    stopped: 'info',
-    starting: 'warning',
-    restarting: 'warning',
-    error: 'danger',
-    completed: 'success',
-    failed: 'danger',
-  };
-  return map[status] || 'info';
+const statusTone = (status: string) => {
+  if (status === 'running' || status === 'completed') return 'running';
+  if (status === 'deploying' || status === 'starting' || status === 'restarting') return 'deploying';
+  if (status === 'error' || status === 'failed') return 'failed';
+  return 'idle';
 };
 
 const getStatusText = (status: string) => {
@@ -333,17 +369,17 @@ const getStatusText = (status: string) => {
 
 const getStatusColor = (status: string) => {
   const map: Record<string, string> = {
-    pending: '#909399',
-    deploying: '#E6A23C',
-    running: '#67C23A',
-    stopped: '#909399',
-    starting: '#E6A23C',
-    restarting: '#E6A23C',
-    error: '#F56C6C',
-    completed: '#67C23A',
-    failed: '#F56C6C',
+    pending: '#6b7280',
+    deploying: '#b45309',
+    running: '#16803c',
+    stopped: '#6b7280',
+    starting: '#b45309',
+    restarting: '#b45309',
+    error: '#b91c1c',
+    completed: '#16803c',
+    failed: '#b91c1c',
   };
-  return map[status] || '#909399';
+  return map[status] || '#6b7280';
 };
 
 const getStatusIcon = (status: string) => {
@@ -484,27 +520,24 @@ const batchDelete = async () => {
 
 <style scoped>
 .server-management {
-  min-height: 100vh;
-  background: #f5f5f7;
-  padding-top: 80px;
+  min-height: 100%;
+  background: #eef0f3;
+  padding: 24px;
 }
 
 .header {
-  background: white;
-  border-bottom: 1px solid #e5e5e7;
-  padding: 16px 24px;
+  margin-bottom: 16px;
 }
 
 .header-content {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  max-width: 1400px;
-  margin: 0 auto;
+  gap: 16px;
 }
 
-.title h2 {
-  font-size: 20px;
+.title h1 {
+  font-size: 22px;
   font-weight: 600;
   margin: 0;
   color: #1d1d1f;
@@ -512,13 +545,12 @@ const batchDelete = async () => {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
 .main {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 24px;
+  margin: 0;
 }
 
 .loading-container {
@@ -537,14 +569,12 @@ const batchDelete = async () => {
   background: white;
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid #e5e5e7;
-  transition: all 0.2s;
+  border: 1px solid #e4e7ec;
   position: relative;
 }
 
 .server-card.selected {
-  border-color: #409eff;
-  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.2);
+  border-color: #2f6fed;
 }
 
 .card-checkbox {
@@ -580,15 +610,42 @@ const batchDelete = async () => {
 }
 
 .server-details h3 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   margin: 0;
   color: #1d1d1f;
 }
 
-.server-details span {
+.server-ip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
-  color: #86868b;
+  color: #6b7280;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b7280;
+  background: #f3f4f6;
+}
+
+.status-pill.running {
+  color: #16803c;
+  background: #e8f6ee;
+}
+
+.status-pill.deploying {
+  color: #b45309;
+  background: #fdf3e7;
+}
+
+.status-pill.failed {
+  color: #b91c1c;
+  background: #fdecec;
 }
 
 .card-body {
@@ -650,8 +707,19 @@ const batchDelete = async () => {
 }
 
 .diagnosis-loading .el-icon {
-  color: #409eff;
+  color: #2f6fed;
   margin-bottom: 16px;
+}
+
+@media (max-width: 767px) {
+  .header-content {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .server-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .diagnosis-loading p {

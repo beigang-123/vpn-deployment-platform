@@ -72,19 +72,19 @@ export class Deployment {
   privateKey: string;         // SSH私钥（加密存储）
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: VpnType,
   })
   vpnType: VpnType;
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: DeploymentStatus,
     default: DeploymentStatus.PENDING,
   })
   status: DeploymentStatus;
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ type: 'simple-json', nullable: true })
   configJson: any;
 
   @Column({ type: 'text', nullable: true })
@@ -107,16 +107,16 @@ export class Deployment {
   @Column({ type: 'date', nullable: true })
   expiryDate: Date;           // 到期时间
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ type: 'simple-json', nullable: true })
   systemMetrics: SystemMetrics;  // 系统监控指标
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ type: 'simple-json', nullable: true })
   bandwidthMetrics: BandwidthMetrics;  // 带宽使用情况
 
   @Column({ type: 'int', default: 0 })
   onlineUsers: number;        // 在线用户数
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ type: 'simple-json', nullable: true })
   onlineUsersList: OnlineUser[];  // 在线用户列表
 
   @Column({ type: 'varchar', length: 255, nullable: true })
@@ -125,7 +125,7 @@ export class Deployment {
   @Column({ type: 'varchar', length: 100, nullable: true })
   systemVersion: string;      // 系统版本
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'datetime', nullable: true })
   lastHealthCheck: Date;      // 最后健康检查时间
 
   @Column({ type: 'int', nullable: true })
@@ -137,10 +137,10 @@ export class Deployment {
   @Column({ type: 'text', nullable: true })
   tags: string;               // 标签 (JSON字符串)
 
-  @CreateDateColumn({ type: 'timestamp' })
+  @CreateDateColumn({ type: 'datetime' })
   createdAt: Date;
 
-  @UpdateDateColumn({ type: 'timestamp' })
+  @UpdateDateColumn({ type: 'datetime' })
   updatedAt: Date;
 
   // Temporary storage for decrypted values (not persisted)

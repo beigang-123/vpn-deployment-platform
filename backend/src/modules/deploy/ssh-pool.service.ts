@@ -10,7 +10,7 @@ import { DEPLOYMENT_TIMEOUTS, SSH_ALGORITHMS } from '../../constants/deployment.
  * 用于跟踪连接状态
  */
 export class SSHConnectionWrapper {
-  readonly client: Client;
+  client: Client;
   readonly config: SshConfig;
   createdAt: Date;
   lastUsedAt: Date;
@@ -154,7 +154,7 @@ export class SSHPoolService implements OnModuleDestroy {
         {
           create: () => this.factory.create(new SSHConnectionWrapper(config)),
           destroy: (wrapper) => this.factory.destroy(wrapper),
-          validate: (wrapper) => this.factory.validate(wrapper),
+          validate: async (wrapper) => this.factory.validate(wrapper),
         },
         {
           min: this.minConnections,
@@ -233,7 +233,14 @@ export class SSHPoolService implements OnModuleDestroy {
       return null;
     }
 
-    return pool.pool;
+    return {
+      size: pool.size,
+      available: pool.available,
+      borrowed: pool.borrowed,
+      pending: pool.pending,
+      max: pool.max,
+      min: pool.min,
+    };
   }
 
   /**

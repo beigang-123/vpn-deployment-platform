@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { TypeOrmModule, TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { DeployModule } from './modules/deploy/deploy.module';
@@ -13,6 +13,7 @@ import { LoggerModule } from './modules/logger/logger.module';
 import { HealthModule } from './modules/health/health.module';
 import { Deployment } from './entities/deployment.entity';
 import { User } from './entities/user.entity';
+import { ensureSqliteParent, resolveSqliteFile } from './common/utils/sqlite-path';
 
 @Module({
   imports: [
@@ -27,17 +28,18 @@ import { User } from './entities/user.entity';
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        type: 'mysql',
-        host: configService.get('DB_HOST', 'localhost'),
-        port: configService.get<number>('DB_PORT', 3306),
-        username: configService.get('DB_USERNAME', 'root'),
-        password: configService.get('DB_PASSWORD', ''),
-        database: configService.get('DB_DATABASE', 'vpn_deploy'),
-        entities: [Deployment, User],
-        synchronize: configService.get('NODE_ENV') !== 'production',
-        logging: configService.get('NODE_ENV') === 'development',
-      }),
+      useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
+        const database = resolveSqliteFile(configService.get<string>('SQLITE_PATH'));
+        ensureSqliteParent(database);
+
+        return {
+          type: 'sqlite',
+          database,
+          entities: [Deployment, User],
+          synchronize: true,
+          logging: configService.get('NODE_ENV') === 'development',
+        };
+      },
     }),
     EncryptionModule,
     CacheModule,

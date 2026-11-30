@@ -110,30 +110,26 @@
                 >
                   <template #default>
                     <div style="font-size: 13px;">
-                      复制链接后，在 Clash 客户端中选择<strong>"配置"</strong> → <strong>"新建"</strong> → <strong>"从剪贴板导入"</strong>
+                      Clash 不能扫 VLESS 链接。请扫下方 <strong>Clash 二维码</strong>，或复制此订阅链接后在 Clash 里选择「从 URL 导入」。
                     </div>
                   </template>
                 </el-alert>
               </div>
             </div>
 
-            <!-- 二维码 -->
-            <el-alert
-              title="扫描二维码快速导入"
-              type="info"
-              :closable="false"
-              show-icon
-              style="margin-bottom: 24px;"
-            >
-              <template #default>
-                <div style="text-align: center;">
-                  <canvas ref="qrcodeCanvas" style="border: 1px solid #e5e5e7; border-radius: 8px; padding: 16px; background: white;"></canvas>
-                  <p style="margin: 12px 0 0 0; font-size: 14px; color: #666;">
-                    使用V2Ray客户端扫描二维码即可导入配置
-                  </p>
-                </div>
-              </template>
-            </el-alert>
+            <div class="qr-grid">
+              <div class="qr-card">
+                <h4>V2Ray / VLESS</h4>
+                <canvas ref="shareQrCanvas" class="qr-canvas"></canvas>
+                <p>v2rayNG、Shadowrocket 扫这个</p>
+              </div>
+              <div class="qr-card clash">
+                <h4>Clash</h4>
+                <canvas ref="clashQrCanvas" class="qr-canvas"></canvas>
+                <p>Clash Meta / Clash for Android 扫这个</p>
+                <p class="qr-hint">手机需和电脑同一 Wi-Fi</p>
+              </div>
+            </div>
 
             <!-- Connection Info Section -->
             <div class="info-section">
@@ -183,6 +179,10 @@
                 <el-icon><Unlock /></el-icon>
                 开放端口
               </el-button>
+              <el-button size="large" type="danger" @click="uninstallAndRedeploy" :loading="uninstalling">
+                <el-icon><Delete /></el-icon>
+                清理并重新安装
+              </el-button>
               <el-button size="large" @click="goToDeploy">
                 返回部署
               </el-button>
@@ -211,13 +211,18 @@
                       {{ diagnosisResult.serviceRunning ? '✓ 运行中' : '✗ 未运行' }}
                     </el-tag>
                   </el-descriptions-item>
-                  <el-descriptions-item label="端口可访问性">
+                  <el-descriptions-item label="进程监听">
+                    <el-tag :type="diagnosisResult.listeningLocally ? 'success' : 'danger'">
+                      {{ diagnosisResult.listeningLocally ? '✓ 已监听' : '✗ 未监听' }}
+                    </el-tag>
+                  </el-descriptions-item>
+                  <el-descriptions-item label="外网可达">
                     <el-tag :type="diagnosisResult.portAccessible ? 'success' : 'danger'">
                       {{ diagnosisResult.portAccessible ? '✓ 可访问' : '✗ 不可访问' }}
                     </el-tag>
                   </el-descriptions-item>
                   <el-descriptions-item label="端口">
-                    {{ config.port || diagnosisResult.port || '未知' }}
+                    {{ diagnosisResult.port || config.port || '未知' }}
                   </el-descriptions-item>
                   <el-descriptions-item label="延迟" v-if="diagnosisResult.latency !== undefined">
                     {{ diagnosisResult.latency >= 0 ? diagnosisResult.latency + ' ms' : '超时' }}
@@ -247,22 +252,18 @@ systemctl status v2ray</pre>
 
                 <div v-if="diagnosisResult && !diagnosisResult.portAccessible" style="margin-top: 16px;">
                   <el-alert
-                    title="端口不可访问"
+                    title="外网无法访问该端口"
                     type="warning"
                     :closable="false"
                   >
-                    <p>可能原因：</p>
+                    <p>进程在服务器上监听不代表外网能连上。请在云服务商安全组放行 TCP {{ diagnosisResult.port || config?.port }}。</p>
                     <ul style="margin: 8px 0; padding-left: 20px;">
-                      <li>服务器防火墙未开放端口 {{ config?.port }}</li>
-                      <li>云服务商安全组未开放端口</li>
+                      <li>阿里云：ECS → 安全组 → 入方向 → 添加 TCP {{ diagnosisResult.port || config?.port }}</li>
+                      <li>腾讯云：轻量/CVM → 防火墙 → 放行 TCP {{ diagnosisResult.port || config?.port }}</li>
                     </ul>
-                    <p>解决方法：</p>
-                    <pre style="margin-top: 8px; padding: 8px; background: #f5f5f7; border-radius: 4px;"># 开放防火墙端口
-firewall-cmd --permanent --add-port={{ config?.port }}/tcp
-firewall-cmd --reload
-
-# 或使用 ufw
-ufw allow {{ config?.port }}/tcp</pre>
+                    <p>系统防火墙可执行：</p>
+                    <pre style="margin-top: 8px; padding: 8px; background: #f5f5f7; border-radius: 4px;">iptables -I INPUT -p tcp --dport {{ diagnosisResult.port || config?.port }} -j ACCEPT
+ufw allow {{ diagnosisResult.port || config?.port }}/tcp</pre>
                   </el-alert>
                 </div>
               </div>
@@ -276,8 +277,10 @@ ufw allow {{ config?.port }}/tcp</pre>
 
 <script setup lang="ts">
 import { ref, onMounted, watch, nextTick, computed } from 'vue';
-import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { useRouter, useRoute } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { deployApi } from '@/services/api';
+import { useDeployStore } from '@/stores/deploy';
 import {
   Share,
   DocumentCopy,
@@ -286,85 +289,134 @@ import {
   Document,
   Connection,
   Loading,
+  Delete,
 } from '@element-plus/icons-vue';
 import * as QRCode from 'qrcode';
 
 const router = useRouter();
+const route = useRoute();
+const deployStore = useDeployStore();
 
 const config = ref<any>(null);
 const loading = ref(true);
 const serverIp = ref('');
 const deploymentId = ref('');
-const qrcodeCanvas = ref<HTMLCanvasElement | null>(null);
+const shareQrCanvas = ref<HTMLCanvasElement | null>(null);
+const clashQrCanvas = ref<HTMLCanvasElement | null>(null);
+const lanIp = ref<string | null>(null);
 
-// Clash 订阅链接
 const clashSubscribeUrl = computed(() => {
   if (!deploymentId.value) return '';
-  // 使用当前域名和端口生成订阅链接
-  const baseUrl = window.location.origin;
-  return `${baseUrl}/api/deploy/clash/${deploymentId.value}`;
+
+  const raw = import.meta.env.VITE_API_URL || `${window.location.origin}/api`;
+  let apiUrl: URL;
+  try {
+    apiUrl = new URL(raw.startsWith('http') ? raw : `${window.location.origin}${raw}`);
+  } catch {
+    apiUrl = new URL('http://localhost:3001/api');
+  }
+
+  const host = window.location.hostname;
+  if ((apiUrl.hostname === 'localhost' || apiUrl.hostname === '127.0.0.1') && lanIp.value) {
+    apiUrl.hostname = lanIp.value;
+  } else if (host !== 'localhost' && host !== '127.0.0.1') {
+    apiUrl.hostname = host;
+  }
+
+  return `${apiUrl.origin}/api/deploy/clash/${deploymentId.value}`;
 });
 
 onMounted(async () => {
-  const urlParams = new URLSearchParams(window.location.search);
-  const id = urlParams.get('id');
+  try {
+    lanIp.value = await deployApi.getLanIp();
+  } catch {
+    lanIp.value = null;
+  }
+  await resolveAndLoadConfig();
+});
+
+watch(
+  () => route.params.id,
+  async (id, prevId) => {
+    if (id && id !== prevId) {
+      await resolveAndLoadConfig();
+    }
+  },
+);
+
+const resolveAndLoadConfig = async () => {
+  const paramId = route.params.id;
+  const id = (typeof paramId === 'string' ? paramId : '') || deployStore.deploymentId || '';
+
+  if (deployStore.config && !config.value) {
+    config.value = deployStore.config;
+  }
 
   if (id) {
     deploymentId.value = id;
     await loadConfig(id);
-  } else {
-    loading.value = false;
+    return;
   }
-});
+
+  loading.value = false;
+};
 
 const loadConfig = async (id: string) => {
   loading.value = true;
   try {
-    const response = await fetch(`/api/deploy/${id}`);
-    const deployment = await response.json();
+    const deployment = await deployApi.getDeployment(id);
 
-    if (deployment && deployment.configJson) {
+    if (deployment?.configJson) {
       config.value = deployment.configJson;
       serverIp.value = deployment.serverIp;
+      deployStore.setConfig(deployment.configJson);
+      deployStore.setDeploymentId(id);
+    } else if (deployStore.config) {
+      config.value = deployStore.config;
     } else {
       ElMessage.error('配置不存在');
     }
   } catch (error) {
     console.error('Failed to load config:', error);
-    ElMessage.error('加载配置失败');
+    if (deployStore.config) {
+      config.value = deployStore.config;
+    } else {
+      ElMessage.error('加载配置失败');
+    }
   } finally {
     loading.value = false;
   }
 };
 
-const generateQRCode = async () => {
-  if (!config.value?.shareLink) {
+const qrOptions = {
+  width: 220,
+  margin: 2,
+  color: {
+    dark: '#000000',
+    light: '#FFFFFF',
+  },
+};
+
+const drawQr = async (canvas: HTMLCanvasElement | null, payload: string) => {
+  if (!canvas || !payload) {
     return;
   }
-
-  if (!qrcodeCanvas.value) {
-    return;
-  }
-
   try {
-    await QRCode.toCanvas(qrcodeCanvas.value, config.value.shareLink, {
-      width: 256,
-      margin: 2,
-      color: {
-        dark: '#000000',
-        light: '#FFFFFF',
-      },
-    });
+    await QRCode.toCanvas(canvas, payload, qrOptions);
   } catch (error) {
-    // Handle QR code generation error
+    console.error('Failed to generate QR code', error);
   }
 };
 
-// 监听 config 和 canvas，当两者都准备好时生成二维码
-watch([config, qrcodeCanvas], async () => {
-  if (config.value?.shareLink && qrcodeCanvas.value) {
-    await nextTick();
-    generateQRCode();
+const generateQRCodes = async () => {
+  await nextTick();
+  await drawQr(shareQrCanvas.value, config.value?.shareLink || '');
+  await drawQr(clashQrCanvas.value, clashSubscribeUrl.value);
+};
+
+watch([config, shareQrCanvas, clashQrCanvas, clashSubscribeUrl], async () => {
+  if (config.value?.shareLink) {
+    await generateQRCodes();
   }
 });
 
@@ -420,13 +472,7 @@ const downloadClash = async () => {
   downloadingClash.value = true;
 
   try {
-    const response = await fetch(`/api/deploy/clash/${deploymentId.value}`);
-
-    if (!response.ok) {
-      throw new Error('获取 Clash 配置失败');
-    }
-
-    const clashConfig = await response.text();
+    const clashConfig = await deployApi.downloadClashConfig(deploymentId.value);
 
     const blob = new Blob([clashConfig], { type: 'text/yaml' });
     const url = URL.createObjectURL(blob);
@@ -448,7 +494,55 @@ const downloadClash = async () => {
 };
 
 const goToDeploy = () => {
-  router.push('/');
+  router.push('/deploy');
+};
+
+const uninstalling = ref(false);
+
+const uninstallAndRedeploy = async () => {
+  if (!deploymentId.value) return;
+
+  try {
+    await ElMessageBox.confirm(
+      '将停止服务并删除服务器上已下载的 Xray/V2Ray 文件，然后回到部署页重新安装。',
+      '清理并重新安装',
+      {
+        confirmButtonText: '清理',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  uninstalling.value = true;
+  try {
+    const result = await deployApi.uninstall(deploymentId.value);
+    if (!result.success) {
+      ElMessage.error(result.message || '清理失败');
+      return;
+    }
+
+    deployStore.reset();
+    if (result.serverInfo) {
+      deployStore.setServerInfo({
+        serverIp: result.serverInfo.serverIp,
+        sshPort: result.serverInfo.sshPort,
+        username: result.serverInfo.username,
+        password: '',
+        privateKey: '',
+      });
+      deployStore.setVpnType(result.serverInfo.vpnType as 'v2ray' | 'xray');
+    }
+
+    ElMessage.success(result.message);
+    router.push('/deploy');
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.message || error.message || '清理失败');
+  } finally {
+    uninstalling.value = false;
+  }
 };
 
 // 诊断连接
@@ -465,32 +559,23 @@ const openFirewallPort = async () => {
   openingPort.value = true;
 
   try {
-    const response = await fetch(`http://localhost:3001/api/deploy/open-port/${deploymentId.value}`, {
-      method: 'POST',
-    });
+    const result = await deployApi.openFirewallPort(deploymentId.value);
 
-    if (response.ok) {
-      const result = await response.json();
-
-      if (result.success) {
-        ElMessage.success({
-          message: result.message,
-          duration: 5000,
-        });
-
-        // 3秒后自动重新诊断
-        setTimeout(() => {
-          diagnoseConnection();
-        }, 3000);
-      } else {
-        ElMessage.error({
-          message: result.message || '开放端口失败',
-          duration: 5000,
-        });
-      }
+    if (result.success) {
+      ElMessage.success({
+        message: result.message,
+        duration: 5000,
+      });
     } else {
-      ElMessage.error('开放端口请求失败');
+      ElMessage.warning({
+        message: result.message || '开放端口失败',
+        duration: 8000,
+      });
     }
+
+    setTimeout(() => {
+      diagnoseConnection();
+    }, 1500);
   } catch (error: any) {
     console.error('Open port error:', error);
     ElMessage.error(`开放端口失败: ${error.message || '未知错误'}`);
@@ -507,26 +592,13 @@ const diagnoseConnection = async () => {
   diagnosisResult.value = null;
 
   try {
-    // 使用 AbortController 设置60秒超时
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000);
-
-    const response = await fetch(`/api/deploy/health/${deploymentId.value}`, {
-      method: 'POST',
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    if (response.ok) {
-      diagnosisResult.value = await response.json();
-    } else {
-      diagnosisResult.value = {
-        sshConnected: false,
-        serviceRunning: false,
-        portAccessible: false,
-        error: '诊断请求失败',
-      };
+    const result = await deployApi.healthCheck(deploymentId.value);
+    diagnosisResult.value = result;
+    if (result?.configJson) {
+      config.value = result.configJson;
+      deployStore.setConfig(result.configJson);
+    } else if (result?.port && config.value && result.port !== config.value.port) {
+      config.value = { ...config.value, port: result.port };
     }
   } catch (error: any) {
     console.error('Diagnosis error:', error);
@@ -555,18 +627,18 @@ const diagnoseConnection = async () => {
 
 <style scoped>
 .config-download {
-  min-height: 100vh;
-  background: #f5f5f7;
+  min-height: 100%;
+  background: #eef0f3;
+  padding: 24px;
 }
 
 .config-container {
   max-width: 1000px;
   margin: 0 auto;
-  margin-top: 60px;
   background: white;
-  border-radius: 18px;
-  padding: 48px;
-  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.04);
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 32px;
 }
 
 .header {
@@ -575,9 +647,9 @@ const diagnoseConnection = async () => {
 }
 
 .header h1 {
-  font-size: 36px;
+  font-size: 22px;
   font-weight: 600;
-  margin: 0 0 12px 0;
+  margin: 0 0 8px 0;
   color: #1d1d1f;
 }
 
@@ -664,6 +736,56 @@ const diagnoseConnection = async () => {
   background: white;
   border-color: #e5e5e7;
   color: #606266;
+}
+
+.qr-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.qr-card {
+  text-align: center;
+  background: #f8fafc;
+  border: 1px solid #e5e5e7;
+  border-radius: 14px;
+  padding: 20px 16px;
+}
+
+.qr-card.clash {
+  background: #fffbe6;
+  border-color: #ffd591;
+}
+
+.qr-card h4 {
+  margin: 0 0 12px 0;
+  font-size: 16px;
+  color: #1d1d1f;
+}
+
+.qr-canvas {
+  border: 1px solid #e5e5e7;
+  border-radius: 8px;
+  padding: 12px;
+  background: white;
+}
+
+.qr-card p {
+  margin: 12px 0 0 0;
+  font-size: 13px;
+  color: #666;
+}
+
+.qr-hint {
+  margin-top: 4px !important;
+  font-size: 12px !important;
+  color: #909399 !important;
+}
+
+@media (max-width: 720px) {
+  .qr-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .info-section,

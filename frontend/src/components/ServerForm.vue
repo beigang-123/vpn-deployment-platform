@@ -82,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, watch, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Monitor, User, Lock } from '@element-plus/icons-vue';
 import { useDeployStore } from '@/stores/deploy';
@@ -119,6 +119,17 @@ const rules = {
     { required: true, message: '请输入密码', trigger: 'blur' },
   ],
 };
+
+onMounted(() => {
+  const info = deployStore.serverInfo;
+  if (info?.serverIp) {
+    formData.serverIp = info.serverIp;
+    formData.sshPort = info.sshPort || 22;
+    formData.username = info.username || 'root';
+    formData.password = info.password || '';
+    formData.privateKey = info.privateKey || '';
+  }
+});
 
 // Watch for changes and update store
 watch(

@@ -5,13 +5,15 @@ FROM node:18-alpine AS builder
 
 WORKDIR /app
 
+RUN apk add --no-cache --virtual .build-deps python3 make g++
+
 # Copy package files
 COPY package*.json ./
 COPY tsconfig*.json ./
 COPY .nest/ .nest/
 
-# Install dependencies
-RUN npm ci
+# Install dependencies and drop the native-module compilers
+RUN npm ci && apk del .build-deps
 
 # Copy source code
 COPY src ./src
@@ -34,12 +36,16 @@ RUN addgroup -g 1001 -S nodejs && \
 # Copy package files
 COPY package*.json ./
 
-# Install production dependencies only
-RUN npm ci --only=production && \
-    npm cache clean --force
+# Install production dependencies only. sqlite3 compiles here, then the compilers go away.
+RUN apk add --no-cache --virtual .build-deps python3 make g++ && \
+    npm ci --only=production && \
+    npm cache clean --force && \
+    apk del .build-deps
 
 # Copy built application from builder stage
 COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
+
+RUN mkdir -p /app/data && chown nestjs:nodejs /app/data
 
 # Switch to non-root user
 USER nestjs

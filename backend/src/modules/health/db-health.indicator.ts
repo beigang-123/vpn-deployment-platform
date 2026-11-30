@@ -1,21 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { Connection } from 'typeorm';
-import { HealthIndicator, HealthCheckResult } from '@nestjs/terminus';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { HealthIndicator, HealthIndicatorResult } from '@nestjs/terminus';
 
 @Injectable()
 export class DbHealthIndicator extends HealthIndicator {
-  constructor(private connection: Connection) {
+  constructor(@InjectDataSource() private dataSource: DataSource) {
     super();
   }
 
-  async isHealthy(key: string): Promise<HealthCheckResult> {
+  async isHealthy(key: string): Promise<HealthIndicatorResult> {
     try {
-      // Try to execute a simple query
-      await this.connection.query('SELECT 1');
+      await this.dataSource.query('SELECT 1');
 
       return this.getStatus(key, true, {
         message: 'Database connection is healthy',
-        type: this.connection.options.type,
+        type: this.dataSource.options.type,
       });
     } catch (error) {
       return this.getStatus(key, false, {

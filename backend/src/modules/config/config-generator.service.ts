@@ -12,35 +12,70 @@ export class ConfigGeneratorService {
   private readonly logger = new Logger(ConfigGeneratorService.name);
 
   /**
+   * Remove ANSI color sequences so log text can be parsed reliably.
+   * Handles both real escape bytes and literal \033 from `echo` without -e.
+   */
+  stripAnsi(text: string): string {
+    return text
+      .replace(/\x1B\[[0-9;]*[A-Za-z]/g, '')
+      .replace(/\\033\[[0-9;]*[A-Za-z]/g, '')
+      .replace(/\\e\[[0-9;]*[A-Za-z]/g, '');
+  }
+
+  extractListenPort(text: string): number {
+    const clean = this.stripAnsi(text);
+    const patterns = [
+      /VPN_PORT=(\d{2,5})/,
+      /服务器端口[:\s]+(\d{2,5})/,
+      /(?:^|[^\w])端口[:\s]+(\d{2,5})/m,
+      /vless:\/\/[^@]+@[^:]+:(\d{2,5})/i,
+      /"port"\s*:\s*"?(\d{2,5})"?/,
+    ];
+
+    for (const pattern of patterns) {
+      const match = clean.match(pattern);
+      if (match) {
+        const port = parseInt(match[1], 10);
+        if (port > 0 && port <= 65535) {
+          return port;
+        }
+      }
+    }
+
+    return 0;
+  }
+
+  extractUuid(text: string): string {
+    const clean = this.stripAnsi(text);
+    const patterns = [
+      /VPN_UUID=([a-f0-9-]{36})/i,
+      /UUID[:\s=]+([a-f0-9-]{36})/i,
+      /vless:\/\/([a-f0-9-]{36})@/i,
+    ];
+
+    for (const pattern of patterns) {
+      const match = clean.match(pattern);
+      if (match) {
+        return match[1];
+      }
+    }
+
+    return '';
+  }
+
+  /**
    * Parse script output to extract VPN configuration
    */
   parseVpnConfig(output: string, serverIp: string, vpnType: VpnType): ParsedConfig {
-    // Try to extract UUID, port from script output
-    let uuid = '';
-    let port = 0;
+    let uuid = this.extractUuid(output);
+    let port = this.extractListenPort(output);
 
-    const uuidMatch = output.match(/UUID[:\s]+([a-f0-9-]{36})/i);
-    if (uuidMatch) {
-      uuid = uuidMatch[1];
-    } else {
+    if (!uuid) {
       uuid = uuidv4();
       this.logger.warn(`无法从输出中解析UUID，生成新UUID: ${uuid}`);
     }
 
-    // 优先匹配 "服务器端口: 端口号" 格式
-    const portMatch = output.match(/服务器端口[:\s]+(\d+)/);
-    if (!portMatch) {
-      // 备用：匹配 "port": 端口号 格式（JSON中）
-      const jsonPortMatch = output.match(/"port":\s*(\d+)/);
-      if (jsonPortMatch) {
-        port = parseInt(jsonPortMatch[1], 10);
-      }
-    } else {
-      port = parseInt(portMatch[1], 10);
-    }
-
-    // 如果还是找不到端口，使用默认值
-    if (port === 0) {
+    if (!port) {
       this.logger.warn('无法从输出中解析端口，使用默认端口 443');
       port = 443;
     }
@@ -155,14 +190,14 @@ external-controller: 127.0.0.1:9090
 
 proxies:
   - name: ${config.address}
-    type: ${config.protocol}
+    type: ${isVless ? 'vless' : 'vmess'}
     server: ${config.address}
     port: ${config.port}
     uuid: ${config.uuid}
-    ${!isVless ? 'alterId: 0\n    cipher: auto' : ''}
     udp: true
     network: tcp
-    skip-cert-verify: false
+    tls: false
+    skip-cert-verify: true${isVless ? '' : '\n    alterId: 0\n    cipher: auto'}
 
 proxy-groups:
   - name: PROXY

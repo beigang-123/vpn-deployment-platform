@@ -10,27 +10,42 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/',
+    name: 'Nodes',
+    component: () => import('@/views/ServerManagement.vue'),
+    meta: { title: '节点', requiresAuth: true },
+  },
+  {
+    path: '/deploy',
     name: 'DeployWizard',
     component: () => import('@/views/DeployWizard.vue'),
-    meta: { title: '部署向导', requiresAuth: true },
-  },
-  {
-    path: '/config',
-    name: 'ConfigDownload',
-    component: () => import('@/views/ConfigDownload.vue'),
-    meta: { title: '配置下载', requiresAuth: true },
-  },
-  {
-    path: '/management',
-    name: 'ServerManagement',
-    component: () => import('@/views/ServerManagement.vue'),
-    meta: { title: '部署管理', requiresAuth: true },
+    meta: { title: '新建部署', requiresAuth: true },
   },
   {
     path: '/history',
     name: 'DeployList',
     component: () => import('@/views/DeployList.vue'),
-    meta: { title: '部署历史', requiresAuth: true },
+    meta: { title: '历史', requiresAuth: true },
+  },
+  {
+    path: '/nodes/:id',
+    name: 'NodeConfig',
+    component: () => import('@/views/ConfigDownload.vue'),
+    meta: { title: '配置', requiresAuth: true },
+  },
+  {
+    path: '/management',
+    redirect: '/',
+  },
+  {
+    path: '/config',
+    redirect: (to) => {
+      const raw = to.query.id;
+      const id = Array.isArray(raw) ? raw[0] : raw;
+      if (typeof id === 'string' && id.length > 0) {
+        return { path: `/nodes/${id}`, query: {} };
+      }
+      return { path: '/', query: {} };
+    },
   },
   {
     path: '/:pathMatch(.*)*',
@@ -44,32 +59,27 @@ const router = createRouter({
   routes,
 });
 
-// Navigation guard for authentication
 router.beforeEach((to, _from, next) => {
   const authStore = useAuthStore();
 
-  // Load user from storage if not already loaded
   if (!authStore.user && authStore.token) {
     authStore.loadUserFromStorage();
   }
 
-  const requiresAuth = to.meta.requiresAuth !== false; // Default to true
+  const requiresAuth = to.meta.requiresAuth !== false;
 
   if (requiresAuth && !authStore.isAuthenticated) {
-    // Redirect to login if authentication is required
     next({
       name: 'Login',
       query: { redirect: to.fullPath },
     });
   } else if (to.name === 'Login' && authStore.isAuthenticated) {
-    // Redirect to home if already authenticated
-    next({ name: 'DeployWizard' });
+    next({ name: 'Nodes' });
   } else {
     next();
   }
 });
 
-// Set page title
 router.afterEach((to) => {
   const title = to.meta.title as string;
   if (title) {
@@ -77,7 +87,6 @@ router.afterEach((to) => {
   }
 });
 
-// Navigation error handling
 router.onError((error) => {
   console.error('Router error:', error);
 });

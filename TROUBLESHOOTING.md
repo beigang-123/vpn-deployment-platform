@@ -50,13 +50,11 @@ curl http://localhost:3001/api/deploy/list \
 
 Check that SSH credentials are encrypted in the database:
 
-```sql
--- In MySQL
-SELECT id, server_ip, password, private_key FROM deployments LIMIT 1;
-
--- Expected: password and private_key should be in format: iv:authTag:encryptedData
--- Each part should be 64 hex characters (32 bytes)
+```bash
+sqlite3 vpn_deploy.sqlite "SELECT id, serverIp, password, privateKey FROM deployments LIMIT 1;"
 ```
+
+Expected: `password` and `privateKey` use the form `iv:authTag:encryptedData`.
 
 **Example encrypted format:**
 ```
@@ -86,11 +84,11 @@ fetch('http://localhost:3001/api/deploy/list')
 
 **Solution**:
 ```bash
-# Drop and recreate database
-mysql -u root -p -e "DROP DATABASE IF EXISTS vpn_deploy; CREATE DATABASE vpn_deploy;"
-
-# Restart the backend (TypeORM will sync entities)
+# Stop the backend, then move the database file aside
 cd backend
+mv vpn_deploy.sqlite vpn_deploy.sqlite.bak
+
+# Restart. TypeORM creates users and deployments in a new file.
 npm run start:dev
 ```
 
@@ -231,18 +229,20 @@ Adjust in `ssh.service.ts` if needed.
 LOG_LEVEL=debug
 ```
 
-### View Database Schema
+### View the database
+
+The schema comes from the `User` and `Deployment` entities. TypeORM synchronizes the SQLite file on every startup.
 
 ```bash
-# Enable TypeORM synchronization to see schema changes
-NODE_ENV=development
+cd backend
+sqlite3 vpn_deploy.sqlite ".tables"
 ```
 
 ### Reset Database
 
 ```bash
-# Backend
-mysql -u root -p -e "DROP DATABASE vpn_deploy; CREATE DATABASE vpn_deploy;"
+cd backend
+mv vpn_deploy.sqlite vpn_deploy.sqlite.bak
 ```
 
 ---
@@ -253,7 +253,7 @@ mysql -u root -p -e "DROP DATABASE vpn_deploy; CREATE DATABASE vpn_deploy;"
 - [ ] Set strong `ENCRYPTION_KEY` (32 bytes hex)
 - [ ] Configure `CORS_ALLOWED_ORIGINS` to production frontend domain only
 - [ ] Set `NODE_ENV=production`
-- [ ] Disable TypeORM sync (use migrations instead)
+- [ ] Confirm the SQLite file path. TypeORM synchronize stays on so the file matches the entities
 - [ ] Use HTTPS with SSL certificate
 - [ ] Configure firewall to only allow necessary ports
 - [ ] Set up database backups
@@ -271,14 +271,11 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 # Generate JWT secret
 node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 
-# Test database connection
-mysql -h localhost -u root -p vpn_deploy
+# Open the SQLite file from the backend directory
+sqlite3 vpn_deploy.sqlite "SELECT 1;"
 
 # View TypeORM generated SQL
 LOG_LEVEL=debug npm run start:dev
-
-# Check MySQL process list
-mysql -e "SHOW PROCESSLIST;"
 ```
 
 ---

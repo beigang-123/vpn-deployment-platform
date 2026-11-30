@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, reactive } from 'vue';
+import { inferLogType, splitLogMessage } from '@/utils/deploy-progress';
 
 export type VpnType = 'v2ray' | 'xray';
 export type DeployStatus = 'idle' | 'deploying' | 'completed' | 'failed';
@@ -61,13 +62,15 @@ export const useDeployStore = defineStore('deploy', () => {
   };
 
   const addLog = (message: string, type: DeployLog['type'] = 'info') => {
-    const log: DeployLog = {
-      id: Date.now().toString() + Math.random(),
-      timestamp: new Date().toISOString(),
-      message,
-      type,
-    };
-    logs.value.push(log);
+    const timestamp = new Date().toISOString();
+    for (const line of splitLogMessage(message)) {
+      logs.value.push({
+        id: Date.now().toString() + Math.random(),
+        timestamp,
+        message: line,
+        type: inferLogType(line, type),
+      });
+    }
   };
 
   const clearLogs = () => {

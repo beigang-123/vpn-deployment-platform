@@ -35,12 +35,8 @@ nano .env
 NODE_ENV=production
 PORT=3001
 
-# 数据库配置
-DB_HOST=localhost
-DB_PORT=3306
-DB_USERNAME=vpn_user
-DB_PASSWORD=your_secure_db_password
-DB_DATABASE=vpn_deploy
+# 数据库配置。相对路径从后端工作目录解析。
+# SQLITE_PATH=vpn_deploy.sqlite
 
 # JWT 密钥（生成安全密钥）
 JWT_SECRET=your-generated-jwt-secret-min-64-chars
@@ -180,17 +176,12 @@ node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-### 3. 数据库安全
+### 3. 数据库文件
+
+数据库是 SQLite 文件。限制这个文件的读取权限，并把它放在备份范围内。
 
 ```bash
-# 创建专用数据库用户
-mysql -u root -p
-```
-
-```sql
-CREATE USER 'vpn_user'@'localhost' IDENTIFIED BY 'secure_password';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON vpn_deploy.* TO 'vpn_user'@'localhost';
-FLUSH PRIVILEGES;
+chmod 600 backend/vpn_deploy.sqlite
 ```
 
 ### 4. 禁用 root SSH 登录
@@ -272,14 +263,14 @@ sudo journalctl -u vpn-backend -f
 
 ```bash
 #!/bin/bash
-BACKUP_DIR="/backup/mysql"
+BACKUP_DIR="/backup/sqlite"
 DATE=$(date +%Y%m%d_%H%M%S)
 mkdir -p $BACKUP_DIR
 
-mysqldump -u vpn_user -p'password' vpn_deploy | gzip > $BACKUP_DIR/vpn_deploy_$DATE.sql.gz
+cp backend/vpn_deploy.sqlite $BACKUP_DIR/vpn_deploy_$DATE.sqlite
 
 # 保留最近 7 天的备份
-find $BACKUP_DIR -name "vpn_deploy_*.sql.gz" -mtime +7 -delete
+find $BACKUP_DIR -name "vpn_deploy_*.sqlite" -mtime +7 -delete
 ```
 
 添加到 crontab：
@@ -319,14 +310,9 @@ tar -czf /backup/frontend_$(date +%Y%m%d).tar.gz /var/www/vpn-platform
 - Gzip 压缩
 - HTTP/2 支持
 
-### 3. 数据库优化
+### 3. 数据库
 
-```sql
--- 添加索引
-CREATE INDEX idx_status ON deployments(status);
-CREATE INDEX idx_region ON deployments(region);
-CREATE INDEX idx_created_at ON deployments(created_at);
-```
+索引写在 `Deployment` 实体上，启动时由 TypeORM 同步到 `vpn_deploy.sqlite`。
 
 ---
 
@@ -341,8 +327,8 @@ pm2 logs vpn-backend --lines 100
 # 检查端口占用
 sudo netstat -tlnp | grep 3001
 
-# 检查数据库连接
-mysql -u vpn_user -p -h localhost vpn_deploy
+# 检查数据库文件
+sqlite3 backend/vpn_deploy.sqlite "SELECT 1;"
 ```
 
 ### 前端 404 错误
